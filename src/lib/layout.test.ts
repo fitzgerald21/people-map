@@ -67,8 +67,31 @@ describe("family layout", () => {
     const w = ourMap();
     const L = buildFamilyLayout(w.d, buildConnectionIndex(w.d));
     const byTitle = Object.fromEntries(L.groups.map((g) => [g.title, g]));
-    expect(byTitle["Your family"]!.circle).toBe("household");
-    expect(byTitle["Your family"]!.memberIds).toEqual(expect.arrayContaining([SELF_ID, w.people.jordan!.id, w.people.mom!.id, w.people.lmom!.id, w.people.sis!.id]));
+    // You & your spouse in the middle; each side's family in its own group beside you.
+    const hh = byTitle["You & Jordan"]!;
+    expect(hh.circle).toBe("household");
+    expect(hh.memberIds.sort()).toEqual([SELF_ID, w.people.jordan!.id].sort());
+    const mine = byTitle["The Rileys"]!;
+    expect(mine.subtitle).toBe("Your family");
+    expect(mine.circle).toBe("mine");
+    expect(mine.memberIds.sort()).toEqual([w.people.mom!.id, w.people.dad!.id, w.people.sis!.id].sort());
+    const hers = L.groups.find((g) => g.memberIds.includes(w.people.lmom!.id))!;
+    expect(hers.subtitle).toBe("Jordan's family");
+    expect(hers.circle).toBe("theirs");
+    // Dotted stand-ins of you and your spouse inside those trees
+    // (the whole household, in each family; the line back starts from that side's member)
+    const ghosts = [...L.nodes.values()].filter((n) => n.ghostOf);
+    expect(ghosts.filter((n) => n.groupId === mine.id).map((n) => n.ghostOf).sort()).toEqual([SELF_ID, w.people.jordan!.id].sort());
+    expect(ghosts.filter((n) => n.groupId === hers.id).map((n) => n.ghostOf).sort()).toEqual([SELF_ID, w.people.jordan!.id].sort());
+    expect(ghosts.filter((n) => n.ghostLinked).map((n) => [n.groupId, n.ghostOf])).toEqual(
+      expect.arrayContaining([
+        [mine.id, SELF_ID],
+        [hers.id, w.people.jordan!.id],
+      ]),
+    );
+    // your family on the left, your spouse's on the right
+    expect(mine.x + mine.w).toBeLessThanOrEqual(hh.x);
+    expect(hers.x).toBeGreaterThanOrEqual(hh.x + hh.w);
     expect(byTitle["The Bakers"]!.circle).toBe("shared");
     expect(byTitle["The Bakers"]!.subtitle).toBe("Sam & Daniel · friends of you & Jordan");
     expect(byTitle["The Freemans"]!.circle).toBe("mine");
@@ -76,7 +99,6 @@ describe("family layout", () => {
     expect(byTitle["Jordan's coworkers"]!.memberIds).toHaveLength(3);
     expect(byTitle["Not connected yet"]!.memberIds).toEqual([w.people.loner!.id]);
     // household roughly centered
-    const hh = byTitle["Your family"]!;
     expect(Math.abs(hh.x + hh.w / 2)).toBeLessThan(2);
   });
 
@@ -99,7 +121,7 @@ describe("family layout", () => {
         expect(sep, `${g.title} overlaps ${h.title}`).toBe(true);
       }
     const nodes = [...L.nodes.values()];
-    expect(nodes).toHaveLength(Object.keys(w.d.people).length);
+    expect(nodes.filter((n) => !n.ghostOf)).toHaveLength(Object.keys(w.d.people).length);
     for (const a of nodes)
       for (const b of nodes) {
         if (a === b) continue;
@@ -111,7 +133,9 @@ describe("family layout", () => {
     const w = ourMap();
     const L = buildFamilyLayout(w.d, buildConnectionIndex(w.d));
     const n = (k: string) => L.nodes.get(k === "me" ? SELF_ID : w.people[k]!.id)!;
-    expect(n("mom").y).toBeLessThan(n("me").y);
+    const ghostMe = [...L.nodes.values()].find((x) => x.ghostOf === SELF_ID && x.ghostLinked)!;
+    expect(n("mom").y).toBeLessThan(ghostMe.y);
+    expect(ghostMe.y).toBe(n("sis").y);
     expect(n("me").y).toBe(n("jordan").y);
     expect(Math.abs(n("me").x - n("jordan").x)).toBe(NODE_W);
     expect(n("james").y).toBeGreaterThan(n("sam").y);
@@ -147,7 +171,7 @@ describe("groups", () => {
     expect(yoga.memberIds.sort()).toEqual([w.people.jake!.id, w.people.emma!.id, w.people.sally!.id, w.people.adam!.id].sort());
     expect(yoga.blocks.filter((b) => b.tree)).toHaveLength(2);
     expect(grp.groups.find((g) => g.circle === "household")!.memberIds).toContain(SELF_ID);
-    expect(grp.nodes.size).toBe(Object.keys(w.d.people).length);
+    expect([...grp.nodes.values()].filter((n) => !n.ghostOf)).toHaveLength(Object.keys(w.d.people).length);
   });
 });
 
@@ -187,10 +211,11 @@ describe("kinship", () => {
       { type: "put", collection: "people", doc: { ...w.d.people[SELF_ID]!, birthday: "1994-11-17" } },
     ]);
     const L = buildFamilyLayout(w.d, buildConnectionIndex(w.d));
-    expect(L.nodes.get(w.people.sis!.id)!.x).toBeLessThan(L.nodes.get(SELF_ID)!.x);
-    const hh = L.groups.find((g) => g.circle === "household")!;
-    const parts = splitHouseholds(hh.memberIds, w.d);
-    expect(parts.find((p) => p.includes(SELF_ID))).toEqual(expect.arrayContaining([SELF_ID, w.people.jordan!.id]));
+    // Older sister left of (the stand-in for) you
+    const ghostMe = [...L.nodes.values()].find((x) => x.ghostOf === SELF_ID && x.ghostLinked)!;
+    expect(L.nodes.get(w.people.sis!.id)!.x).toBeLessThan(ghostMe.x);
+    const fam = L.groups.find((g) => g.memberIds.includes(w.people.mom!.id))!;
+    const parts = splitHouseholds(fam.memberIds, w.d);
     expect(parts.find((p) => p.includes(w.people.mom!.id))).toEqual(expect.arrayContaining([w.people.mom!.id, w.people.dad!.id]));
   });
 });

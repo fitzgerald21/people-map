@@ -56,7 +56,8 @@ export default function MapPage() {
     if (organize !== "close") return null;
     const v = new Set<string>();
     const home = fullFamily.groupOf.get(SELF_ID);
-    for (const [id, g] of fullFamily.groupOf) if (g === home) v.add(id);
+    // Your household plus both families beside it.
+    for (const [id, g] of fullFamily.groupOf) if (home && (g === home || g.startsWith(`${home}:side:`))) v.add(id);
     for (const hub of [SELF_ID, fullFamily.partnerId]) if (hub) for (const c of conns.get(hub) ?? []) v.add(c.person.id);
     for (const e of expanded) if (people[e]) {
       v.add(e);
@@ -98,14 +99,38 @@ export default function MapPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout]);
 
-  /** How many of someone's people are hidden in the close view. */
-  const hiddenCount = (id: string) => (visible ? (conns.get(id) ?? []).filter((c) => !visible.has(c.person.id)).length : 0);
+  /** Someone's people that are hidden in the close view. */
+  const hiddenOf = useCallback(
+    (id: string) => new Set(visible ? (conns.get(id) ?? []).filter((c) => !visible.has(c.person.id)).map((c) => c.person.id) : []),
+    [visible, conns],
+  );
+  const hiddenCount = (id: string) => hiddenOf(id).size;
+  // Couples share one badge for the people they have in common (their kids).
+  const { coupleBadges, ownHidden } = useMemo(() => {
+    const coupleBadges: Array<{ a: string; b: string; count: number; x: number; y: number }> = [];
+    const ownHidden = new Map<string, number>();
+    for (const id of layout.nodes.keys()) if (people[id]) ownHidden.set(id, hiddenOf(id).size);
+    for (const e of layout.edges) {
+      if (e.kind !== "couple" || !people[e.a] || !people[e.b]) continue;
+      const ha = hiddenOf(e.a);
+      const hb = hiddenOf(e.b);
+      const shared = [...ha].filter((x) => hb.has(x));
+      if (!shared.length) continue;
+      const na = layout.nodes.get(e.a)!;
+      const nb = layout.nodes.get(e.b)!;
+      coupleBadges.push({ a: e.a, b: e.b, count: shared.length, x: (na.x + nb.x) / 2, y: (na.y + nb.y) / 2 });
+      ownHidden.set(e.a, ha.size - shared.length);
+      ownHidden.set(e.b, hb.size - shared.length);
+    }
+    return { coupleBadges, ownHidden };
+  }, [layout, people, hiddenOf]);
 
   // Short relation under each name on the map ("Dad", "Coworker & friend", "Jordan's friend").
   const labels = useMemo(() => {
     const data = { people, relationships, notes: {} };
     const m = new Map<string, string>();
     for (const id of layout.nodes.keys()) {
+      if (!people[id]) continue; // ghosts
       const r = householdRelation(id, data, conns);
       const first = r.text.split(" · ")[0]!;
       if (r.side === "mine" || r.side === "partner") m.set(id, cap(first.replace(/^Your /, "")));
@@ -156,26 +181,17 @@ export default function MapPage() {
 
   const home = useCallback(() => {
     const hh = layout.groups.find((g) => g.circle === "household");
-    const all = layout.bounds;
-    const kAll = Math.min((size.w - 64) / (all.maxX - all.minX || 1), (size.h - 64) / (all.maxY - all.minY || 1));
-    if (!hh || kAll >= 0.55) fitTo(all);
-    else {
-      // Too many people to show legibly at once: start on the household and its neighbors.
-      const near = layout.groups.filter((g) => g === hh || layout.groupLinks.some((l) => (l.a === hh.id && l.b === g.id) || (l.b === hh.id && l.a === g.id)));
-      const b = near.reduce(
+    const box = (gs: Group[]) =>
+      gs.reduce(
         (acc, g) => ({ minX: Math.min(acc.minX, g.x), minY: Math.min(acc.minY, g.y), maxX: Math.max(acc.maxX, g.x + g.w), maxY: Math.max(acc.maxY, g.y + g.h) }),
         { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
       );
-      const k = Math.min((size.w - 48) / (b.maxX - b.minX), (size.h - 48) / (b.maxY - b.minY));
-      const kHome = Math.min((size.w - 48) / hh.w, (size.h - 48) / hh.h);
-      if (k >= 0.5) fitTo(b);
-      else if (kHome >= 0.6) fitTo({ minX: hh.x, minY: hh.y, maxX: hh.x + hh.w, maxY: hh.y + hh.h }, 1);
-      else {
-        // A big family on a small screen: start on you, readable.
-        const me = layout.nodes.get(SELF_ID);
-        if (me) setView({ k: 0.8, x: size.w / 2 - me.x * 0.8, y: size.h / 2.6 - me.y * 0.8 });
-      }
-    }
+    const kOf = (b: ReturnType<typeof box>) => Math.min((size.w - 48) / (b.maxX - b.minX || 1), (size.h - 48) / (b.maxY - b.minY || 1));
+    if (!hh || kOf(layout.bounds) >= 0.5) return fitTo(layout.bounds);
+    // Otherwise: the two of you with both families beside you, if that's still legible.
+    const core = box(layout.groups.filter((g) => g === hh || g.id.startsWith(`${hh.id}:side:`)));
+    if (kOf(core) >= 0.33) return fitTo(core);
+    fitTo(box([hh]), 0.7, 90);
   }, [layout, size.w, size.h, fitTo]);
 
   // Re-frame when switching between families and groups.
@@ -324,7 +340,7 @@ export default function MapPage() {
             {layout.groups.map((g) => (
               <GroupCard key={g.id} g={g} />
             ))}
-            <HomeBand layout={layout} />
+            <GhostLinks layout={layout} />
             <TreeEdges edges={layout.edges} layout={layout} dimTo={related} />
             {selectedLinks.map(({ c, a, b }) => (
               <path
@@ -338,6 +354,24 @@ export default function MapPage() {
               />
             ))}
             {[...layout.nodes.values()].map((n) => {
+              if (n.ghostOf) {
+                const real = people[n.ghostOf];
+                if (!real) return null;
+                return (
+                  <GhostNode
+                    key={n.id}
+                    p={real}
+                    x={n.x}
+                    y={n.y}
+                    dim={!!related && !related.has(n.ghostOf)}
+                    onSelect={() => {
+                      if (gesture.current.moved) return;
+                      select(n.ghostOf!);
+                      centerOn(n.ghostOf!);
+                    }}
+                  />
+                );
+              }
               const p = people[n.id];
               if (!p) return null;
               return (
@@ -347,7 +381,7 @@ export default function MapPage() {
                   x={n.x}
                   y={n.y}
                   sub={labels.get(n.id)}
-                  more={hiddenCount(n.id)}
+                  more={ownHidden.get(n.id) ?? 0}
                   selected={selected === n.id}
                   dim={!!related && !related.has(n.id)}
                   onSelect={() => {
@@ -360,6 +394,33 @@ export default function MapPage() {
                 />
               );
             })}
+            {coupleBadges.map((c) => (
+              <g
+                key={`${c.a}|${c.b}`}
+                transform={`translate(${c.x},${c.y})`}
+                className="cursor-pointer"
+                role="button"
+                aria-label={`Show ${people[c.a]?.name} and ${people[c.b]?.name}'s people`}
+                onClick={() => {
+                  if (gesture.current.moved) return;
+                  recenter.current = c.a;
+                  setExpanded((cur) => {
+                    const next = new Set(cur);
+                    const on = next.has(c.a) || next.has(c.b);
+                    for (const id of [c.a, c.b]) {
+                      if (on) next.delete(id);
+                      else next.add(id);
+                    }
+                    return next;
+                  });
+                }}
+              >
+                <rect x={-14} y={-9} width={28} height={18} rx={9} className="fill-zinc-700 stroke-white dark:fill-zinc-200 dark:stroke-zinc-900" strokeWidth={2} />
+                <text y={4} textAnchor="middle" className="pointer-events-none fill-white text-[10.5px] font-semibold dark:fill-zinc-900">
+                  +{c.count}
+                </text>
+              </g>
+            ))}
           </g>
         </svg>
       </div>
@@ -453,6 +514,9 @@ const GroupLinks = memo(function GroupLinks({ layout, dim }: { layout: FamilyLay
         const ca = { x: a.x + a.w / 2, y: a.y + a.h / 2 };
         const cb = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
         const other = a.circle === "household" ? b : a;
+        // Your family groups are tied to you by the dotted stand-ins instead.
+        const home = a.circle === "household" ? a : b.circle === "household" ? b : undefined;
+        if (home && other.id.startsWith(`${home.id}:side:`)) return null;
         return (
           <path
             key={`${l.a}|${l.b}`}
@@ -539,16 +603,32 @@ const TreeEdges = memo(function TreeEdges({ edges, layout, dimTo }: { edges: Tre
   );
 });
 
-/** Soft highlight behind you, your partner and your kids, when it doesn't cover anyone else. */
-const HomeBand = memo(function HomeBand({ layout }: { layout: FamilyLayout }) {
-  const pts = layout.homeUnit.map((id) => layout.nodes.get(id)).filter((n): n is NonNullable<typeof n> => !!n);
-  if (pts.length < 2) return null;
-  const x0 = Math.min(...pts.map((p) => p.x)) - NODE_R - 26;
-  const x1 = Math.max(...pts.map((p) => p.x)) + NODE_R + 26;
-  const y0 = Math.min(...pts.map((p) => p.y)) - NODE_R - 10;
-  const y1 = Math.max(...pts.map((p) => p.y)) + NODE_R + 44;
-  for (const n of layout.nodes.values()) if (!layout.homeUnit.includes(n.id) && n.x > x0 && n.x < x1 && n.y > y0 && n.y < y1) return null;
-  return <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={20} fill="#6366f1" fillOpacity={0.14} stroke="#6366f1" strokeOpacity={0.45} strokeDasharray="6 5" />;
+/** Dashed line from each dotted stand-in (you in your parents' tree) to the real you. */
+const GhostLinks = memo(function GhostLinks({ layout }: { layout: FamilyLayout }) {
+  return (
+    <g fill="none" stroke="#6366f1" strokeOpacity={0.7} strokeWidth={2} strokeDasharray="6 6">
+      {[...layout.nodes.values()].map((n) => {
+        if (!n.ghostOf || !n.ghostLinked) return null;
+        const real = layout.nodes.get(n.ghostOf);
+        return real ? <path key={n.id} d={curve(n, real)} /> : null;
+      })}
+    </g>
+  );
+});
+
+const GhostNode = memo(function GhostNode({ p, x, y, dim, onSelect }: { p: Person; x: number; y: number; dim: boolean; onSelect: () => void }) {
+  const me = p.id === SELF_ID;
+  return (
+    <g transform={`translate(${x},${y})`} opacity={dim ? 0.28 : 1} onClick={onSelect} className="cursor-pointer" role="button" aria-label={`${me ? "You" : p.name} (shown in the middle)`}>
+      <circle r={NODE_R} fill="#6366f1" fillOpacity={0.08} stroke="#6366f1" strokeWidth={2.5} strokeDasharray="5 4" />
+      <text textAnchor="middle" dy="0.35em" fill="#818cf8" className="pointer-events-none text-[14px] font-semibold">
+        {me ? "You" : initials(p.name)}
+      </text>
+      <text textAnchor="middle" y={NODE_R + 18} className="pointer-events-none fill-zinc-500 text-[12.5px] font-medium dark:fill-zinc-400">
+        {me ? "You" : p.name.split(" ")[0]}
+      </text>
+    </g>
+  );
 });
 
 const PersonNode = memo(function PersonNode({
