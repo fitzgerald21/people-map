@@ -1,1 +1,129 @@
-# people-map
+# People Map
+
+A personal "people map" — remember everyone in your life: names, kids, spouses, jobs, how you met, and what's coming up for them. Log things by hand, or just **tell the assistant** (typing or talking):
+
+> "I just met Sally, she's Jake Freeman's friend from yoga. She has a kid named Jack and a husband named Adam. They're going on a ski trip in March."
+
+…and it creates Sally, Jack and Adam, connects them to each other and to the existing Jake Freeman, tags Sally with *Yoga*, and logs the ski trip as a March event for all three. One tap undoes it.
+
+## Features
+
+- **People list + rich profiles**: relation to you, job, location, birthday (with age and countdown), how you met, contact info, custom facts ("Allergy: shellfish"), tags, connections grouped as Family / Friends / Work, and a timeline of notes and events.
+- **Mind map**: interactive graph of everyone and how they're connected, colored by tag and relationship type. Focus on one person (direct or 2 hops), filter by tag, search, and optionally put **You** at the center.
+- **Timeline**: upcoming events, birthdays in the next 60 days, recent notes.
+- **AI assistant** (Anthropic, OpenRouter or DeepInfra): logs people/relationships/notes from natural language and answers questions ("What's Adam's son's name?"). Every AI change is listed and undoable.
+- **Voice**: tap the mic anywhere, talk, done. Transcribed by Whisper (`whisper-large-v3-turbo`) on Groq, primed with the names already in your map so they're spelled right.
+- **Instant search**: `⌘K` / `Ctrl+K` / `/` finds anyone by name, nickname, job, tag, fact, note, or by a related person's name ("Jack" also finds his mom).
+- **Fast and offline-first**: data is held in memory and written optimistically. Local mode uses `localStorage`; Firebase mode uses Firestore's persistent offline cache. Installable as a PWA.
+- **Firebase-ready**: Google or email sign-in, per-user Firestore data with security rules, and a Cloud Function that keeps your AI keys server-side.
+- Merge duplicates, export/import JSON, dark mode, mobile layout.
+
+## Quick start (local, no Firebase)
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:5173, then **Settings**:
+
+1. **AI assistant**: pick a provider and paste your API key (Anthropic, OpenRouter or DeepInfra). Default model is `claude-opus-5-5` at "Fast" effort.
+2. **Voice**: paste your Groq API key.
+
+In local mode, keys are stored only in your browser and sent straight to the provider, and your data lives in `localStorage`. "Try sample data" on the People page loads a demo network.
+
+## Setting up Firebase
+
+1. Create a Firebase project. Enable **Authentication** (Google and/or Email/Password providers) and **Cloud Firestore**.
+2. Add a Web app in *Project settings*, then copy its config into `.env.local`:
+
+   ```bash
+   cp .env.example .env.local   # fill in the VITE_FIREBASE_* values
+   ```
+
+3. Point the CLI at your project:
+
+   ```bash
+   npm i -g firebase-tools
+   firebase login
+   firebase use --add            # writes .firebaserc
+   ```
+
+4. Deploy the security rules, the hosting site and the AI proxy function:
+
+   ```bash
+   firebase functions:secrets:set ANTHROPIC_API_KEY     # set whichever you use
+   firebase functions:secrets:set OPENROUTER_API_KEY
+   firebase functions:secrets:set DEEPINFRA_API_KEY
+   firebase functions:secrets:set GROQ_API_KEY
+   npm run deploy
+   ```
+
+   Cloud Functions need the Blaze (pay-as-you-go) plan. If you don't want the proxy, set `VITE_AI_PROXY=false`, skip the secrets, and deploy with `firebase deploy --only hosting,firestore`. Each user then enters their own keys on their device.
+
+5. **Restrict who can use your AI keys** (recommended). Anyone who can sign in to your app could otherwise use the proxy:
+
+   ```bash
+   # functions/.env (deployed with the function)
+   ALLOWED_EMAILS=you@example.com,partner@example.com
+   ```
+
+   Also consider turning off sign-ups you don't need in Firebase Authentication settings.
+
+Once Firebase is configured the app asks you to sign in. Data is stored at `users/{uid}/{people|relationships|notes}` and only that user can read or write it (see `firestore.rules`). If you used the app locally before turning on sync, **Settings → Sync** offers to import that local data into your account. You can still choose "This device only".
+
+### API keys: server vs device
+
+With Firebase configured, **Settings → AI assistant** has two modes:
+
+- **Server (Firebase)** (default): requests go to the `ai` Cloud Function, which checks your Firebase ID token, applies the email allowlist and a rate limit, and forwards to an allowlisted provider endpoint with the key from Secret Manager. Keys never reach the browser.
+- **My own key**: keys are stored in this browser's `localStorage` and sent directly to the provider.
+
+The proxy is reached through the Hosting rewrite at `/api/ai`. Hosting limits proxied requests to 60 seconds. If you ever hit that, set `VITE_AI_PROXY_URL` to the function's direct URL (`https://us-central1-<project>.cloudfunctions.net/ai`). The function allows cross-origin requests and is still protected by the token check.
+
+### Local emulators
+
+```bash
+VITE_USE_FIREBASE_EMULATORS=true  # in .env.local, with any demo-* project id
+npm run emulators                 # auth :9099, firestore :8080, functions :5001
+npm run dev
+```
+
+For the function emulator, put test keys in `functions/.secret.local` (git-ignored), e.g. `ANTHROPIC_API_KEY=sk-ant-...`.
+
+## How the assistant works
+
+- Each message sends the assistant a compact **directory** of everyone (ids, names, relation to you, job, tags, connections, key facts) plus today's date, so it can link "Jake Freeman" to the existing person and turn "in March" into `2027-03`.
+- It has three tools (`src/ai/tools.ts`):
+  - `save_changes` creates and updates people, adds or removes relationships, logs notes/events, and merges or deletes people, all in one atomic call. New people get temporary `ref`s so one call can create Sally and connect her to Jack.
+  - `search_people` and `get_person` are used to answer questions.
+- Tool execution is pure: it turns the input into data operations and returns warnings such as a likely duplicate or an unknown person, which the model can fix itself. Every change is applied with its inverse recorded, so **Undo** reverts exactly what the AI did.
+- Anthropic calls use the official SDK with streaming, adaptive thinking (effort configurable: Fast / Balanced / Thorough), prompt caching on the static instructions, and server-side refusal fallbacks. OpenRouter and DeepInfra use their OpenAI-compatible streaming APIs with function calling; pick a model that supports tools.
+
+## Project layout
+
+```
+src/
+  ai/          assistant: prompt, tools, provider adapters, chat loop, Whisper
+  data/        store (zustand), local + Firestore backends, auth, sample data
+  lib/         domain logic: types, relationships, ops/undo, search, dates
+  components/  layout, composer (text + voice), palette, modals, drawer
+  pages/       People, Person, Map, Timeline, Assistant, Settings, Sign-in
+functions/     Cloud Function AI proxy (keys in Secret Manager)
+firestore.rules
+firebase.json  hosting (SPA + /api/ai rewrite + caching headers), emulators
+```
+
+## Scripts
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Dev server |
+| `npm test` | Unit tests (tools, relationships, search, undo, dates) |
+| `npm run typecheck` | TypeScript |
+| `npm run build` | Production build (with PWA service worker) |
+| `npm run deploy` | Build and `firebase deploy` |
+
+## Privacy
+
+Your people data lives in your browser (local mode) or your own Firebase project (sync mode). When you use the assistant, the message and the directory of your people are sent to the AI provider you chose. Voice recordings are sent to Groq for transcription and are not stored by the app.

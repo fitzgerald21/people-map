@@ -1,0 +1,175 @@
+import { ArrowUp, Loader2, Mic, Square, X } from "lucide-react";
+import { useRef, useState } from "react";
+import { useChat } from "../ai/chat";
+import { useAISettings, voiceReadiness } from "../ai/settings";
+import { transcribe } from "../ai/transcribe";
+import { cx } from "../lib/util";
+import { toast } from "./toastStore";
+import { useRecorder } from "./useRecorder";
+
+const PLACEHOLDERS = [
+  "I just met Sally, she's Jake's friend from yoga…",
+  "What's Adam's son's name?",
+  "Emma got a new job at Google as a designer",
+  "Mike and Lisa are expecting a baby in June",
+];
+
+/**
+ * Text + voice input for the assistant. Used as the global quick-capture bar
+ * and inside the assistant panel.
+ */
+export function Composer({ autoFocus, compact, onSent }: { autoFocus?: boolean; compact?: boolean; onSent?: () => void }) {
+  const [text, setText] = useState("");
+  const busy = useChat((s) => s.busy);
+  const send = useChat((s) => s.send);
+  const stopChat = useChat((s) => s.stop);
+  const rec = useRecorder({ onAutoStop: (blob) => void handleAudio(blob) });
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const [placeholder] = useState(() =>
+    window.innerWidth < 640 ? "Tell me about someone, or ask…" : PLACEHOLDERS[Math.floor(Math.random() * PLACEHOLDERS.length)]!,
+  );
+
+  const submit = (value = text, via: "text" | "voice" = "text") => {
+    if (!value.trim() || busy) return;
+    void send(value, via);
+    setText("");
+    if (ta.current) ta.current.style.height = "";
+    onSent?.();
+  };
+
+  const handleAudio = async (blob: Blob | null) => {
+    if (!blob || blob.size < 1200) {
+      rec.setState("idle");
+      toast("Didn't catch that — hold on a bit longer.");
+      return;
+    }
+    try {
+      const transcript = await transcribe(blob);
+      rec.setState("idle");
+      if (!transcript) {
+        toast("Didn't catch any words.");
+        return;
+      }
+      if (useAISettings.getState().voiceAutoSend) submit(transcript, "voice");
+      else {
+        setText((t) => (t ? `${t} ${transcript}` : transcript));
+        ta.current?.focus();
+      }
+    } catch (err) {
+      rec.setState("idle");
+      toast((err as Error).message, { tone: "error" });
+    }
+  };
+
+  const toggleMic = async () => {
+    if (rec.state === "recording") {
+      await handleAudio(await rec.stop());
+      return;
+    }
+    const notReady = voiceReadiness(useAISettings.getState());
+    if (notReady) {
+      toast(notReady, { tone: "error" });
+      return;
+    }
+    try {
+      await rec.start();
+    } catch (err) {
+      const e = err as Error;
+      toast(e.name === "NotAllowedError" ? "Microphone permission was denied." : e.message, { tone: "error" });
+    }
+  };
+
+  const recording = rec.state === "recording";
+  const processing = rec.state === "processing";
+  const secs = Math.floor(rec.elapsed / 1000);
+
+  return (
+    <div
+      className={cx(
+        "flex items-end gap-1.5 rounded-2xl border bg-white p-1.5 shadow-sm transition dark:bg-zinc-900",
+        recording ? "border-red-400 ring-4 ring-red-500/15" : "border-zinc-200 focus-within:border-brand-400 focus-within:ring-4 focus-within:ring-brand-500/10 dark:border-zinc-800",
+      )}
+    >
+      {recording ? (
+        <div className="flex min-h-9 flex-1 items-center gap-3 px-2 text-sm">
+          <span className="relative flex size-3">
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-red-400 opacity-75" />
+            <span className="relative inline-flex size-3 rounded-full bg-red-500" />
+          </span>
+          <span className="font-medium tabular-nums">
+            {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, "0")}
+          </span>
+          <span className="flex h-6 flex-1 items-center gap-0.5 overflow-hidden" aria-hidden>
+            {Array.from({ length: 24 }, (_, i) => (
+              <span
+                key={i}
+                className="w-1 rounded-full bg-red-400/80 transition-[height] duration-75"
+                style={{ height: `${Math.max(12, Math.min(100, rec.level * 100 * (0.5 + Math.abs(Math.sin(i * 1.7 + rec.elapsed / 180)))))}%` }}
+              />
+            ))}
+          </span>
+          <button className="icon-btn size-8" onClick={rec.cancel} aria-label="Cancel recording">
+            <X className="size-4" />
+          </button>
+        </div>
+      ) : (
+        <textarea
+          ref={ta}
+          rows={1}
+          autoFocus={autoFocus}
+          value={processing ? "Transcribing…" : text}
+          disabled={processing}
+          onChange={(e) => {
+            setText(e.target.value);
+            e.target.style.height = "";
+            e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+          placeholder={compact ? "Tell me about someone, or ask…" : placeholder}
+          className="scrollbar-thin max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-zinc-400 disabled:text-zinc-400"
+          aria-label="Message the assistant"
+        />
+      )}
+      <button
+        type="button"
+        onClick={toggleMic}
+        disabled={processing || busy}
+        className={cx(
+          "inline-flex size-9 shrink-0 items-center justify-center rounded-xl transition",
+          recording ? "bg-red-500 text-white hover:bg-red-600" : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-white",
+        )}
+        aria-label={recording ? "Stop and send" : "Record voice"}
+        title={recording ? "Stop and send" : "Talk instead of typing"}
+      >
+        {processing ? <Loader2 className="size-4 animate-spin" /> : recording ? <Square className="size-3.5 fill-current" /> : <Mic className="size-[18px]" />}
+      </button>
+      {busy ? (
+        <button
+          type="button"
+          onClick={stopChat}
+          className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
+          aria-label="Stop"
+        >
+          <Square className="size-3.5 fill-current" />
+        </button>
+      ) : (
+        !recording && (
+          <button
+            type="button"
+            onClick={() => submit()}
+            disabled={!text.trim() || processing}
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white transition hover:bg-brand-700 disabled:bg-zinc-200 disabled:text-zinc-400 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-600"
+            aria-label="Send"
+          >
+            <ArrowUp className="size-[18px]" />
+          </button>
+        )
+      )}
+    </div>
+  );
+}

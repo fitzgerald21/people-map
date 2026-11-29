@@ -1,0 +1,36 @@
+rules_version = '2';
+
+// Each user's map lives under users/{uid}/... and is visible only to them.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    match /users/{uid}/{collection}/{docId} {
+      allow read, delete: if isOwner(uid) && collection in ['people', 'relationships', 'notes'];
+
+      allow create, update: if isOwner(uid)
+        && collection in ['people', 'relationships', 'notes']
+        && request.resource.data.id == docId
+        && validDoc(collection, request.resource.data);
+    }
+
+    function validDoc(collection, d) {
+      return (collection == 'people'
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 200
+          && d.tags is list && d.tags.size() <= 100
+          && d.facts is list && d.facts.size() <= 200)
+        || (collection == 'relationships'
+          && d.a is string && d.b is string && d.type is string)
+        || (collection == 'notes'
+          && d.body is string && d.body.size() <= 20000
+          && d.personIds is list && d.personIds.size() > 0 && d.personIds.size() <= 200);
+    }
+
+    // Everything else is denied.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
