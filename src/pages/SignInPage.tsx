@@ -28,7 +28,7 @@ export default function SignInPage() {
     <div className="flex min-h-dvh items-center justify-center bg-gradient-to-b from-brand-50 to-zinc-50 p-4 dark:from-zinc-900 dark:to-zinc-950">
       <div className="w-full max-w-sm">
         <div className="mb-8 text-center">
-          <img src="/icon.svg" alt="" className="mx-auto mb-4 size-16 rounded-2xl shadow-lg" />
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" className="mx-auto mb-4 size-16 rounded-2xl shadow-lg" />
           <h1 className="text-2xl font-bold tracking-tight">People Map</h1>
           <p className="mt-1 text-sm text-zinc-500">Remember everyone in your life.</p>
         </div>

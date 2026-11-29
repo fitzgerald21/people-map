@@ -32,6 +32,16 @@ Open http://localhost:5173, then **Settings**:
 
 In local mode, keys are stored only in your browser and sent straight to the provider, and your data lives in `localStorage`. "Try sample data" on the People page loads a demo network.
 
+## Live on GitHub Pages
+
+Every push to `main` builds and deploys the app to GitHub Pages (`.github/workflows/pages.yml`) at
+`https://<your-user>.github.io/people-map/`.
+
+- One-time setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**. The workflow also tries to enable this itself.
+- Without Firebase, the Pages site runs in on-device mode: data stays in your browser, and you enter API keys in Settings.
+- To turn on sign-in and sync on Pages, add the `VITE_FIREBASE_*` values as repository **variables** (Settings → Secrets and variables → Actions → Variables). Then add `<your-user>.github.io` to Firebase **Authentication → Settings → Authorized domains**.
+- Pages can't route `/api/ai` to a Cloud Function. To use the server AI proxy there, also set the `VITE_AI_PROXY_URL` variable to the function URL (`https://us-central1-<project>.cloudfunctions.net/ai`). Otherwise the proxy option is hidden and keys are entered on the device.
+
 ## Setting up Firebase
 
 1. Create a Firebase project. Enable **Authentication** (Google and/or Email/Password providers) and **Cloud Firestore**.

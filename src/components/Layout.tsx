@@ -31,7 +31,7 @@ export function Layout({ children }: { children: ReactNode }) {
       {/* Desktop sidebar */}
       <aside className="hidden w-60 shrink-0 flex-col border-r border-zinc-200 bg-white/60 px-3 py-4 md:flex dark:border-zinc-800 dark:bg-zinc-900/40">
         <div className="mb-6 flex items-center gap-2.5 px-2">
-          <img src="/icon.svg" alt="" className="size-8 rounded-lg" />
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" className="size-8 rounded-lg" />
           <span className="text-[15px] font-semibold tracking-tight">People Map</span>
         </div>
         <button
@@ -73,7 +73,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Mobile header */}
         <header className="pt-safe flex items-center gap-2 border-b border-zinc-200 bg-white/80 px-3 py-2 backdrop-blur md:hidden dark:border-zinc-800 dark:bg-zinc-950/80">
-          <img src="/icon.svg" alt="" className="size-7 rounded-lg" />
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" className="size-7 rounded-lg" />
           <span className="flex-1 font-semibold tracking-tight">People Map</span>
           <button className="icon-btn" onClick={() => setPalette(true)} aria-label="Search">
             <Search className="size-5" />
