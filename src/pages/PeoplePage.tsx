@@ -7,7 +7,7 @@ import { useUI } from "../components/uiStore";
 import { useConnectionIndex, useData, useFamilyLayout, useSearchIndex } from "../data/store";
 import { splitHouseholds, type Group } from "../lib/familyLayout";
 import { describeConnections, firstName, type Connection } from "../lib/relationships";
-import { DEFAULT_SELF_NAME, SELF_ID, householdRelation } from "../lib/self";
+import { DEFAULT_SELF_NAME, SELF_ID, householdRelation, lifeYears } from "../lib/self";
 import { CIRCLE_COLORS } from "./MapPage";
 import { search } from "../lib/search";
 import type { Person } from "../lib/types";
@@ -188,7 +188,7 @@ function PeopleList({ activeId }: { activeId?: string }) {
   function subtitle(p: Person) {
     const rel = householdRelation(p.id, data, conns, layout.partnerId ? people[layout.partnerId] : undefined).text || describeConnections(conns.get(p.id));
     const job = p.occupation && (p.company ? `${p.occupation} @ ${p.company}` : p.occupation);
-    return [rel, job].filter(Boolean).join(" · ") || p.howWeMet || "";
+    return [rel, p.deceased ? lifeYears(p) : job].filter(Boolean).join(" · ") || p.howWeMet || "";
   }
 }
 
@@ -272,7 +272,7 @@ function GroupCard({ g, activeId, tag }: { g: Group; activeId?: string; tag: str
       );
     }
     const rel = householdRelation(p.id, data, conns);
-    const age = ageLabel(p);
+    const age = p.deceased ? lifeYears(p) : ageLabel(p);
     let main = rel.text;
     if (!withHeader && g.kind === "family") {
       const fam = familyRole(memberSet, conns.get(p.id));
@@ -323,7 +323,7 @@ function Row({ p, active, sub }: { p: Person; active: boolean; sub: string }) {
       <Avatar person={p} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
-          <span className="truncate text-sm font-medium">{p.name}</span>
+          <span className={cx("truncate text-sm font-medium", p.deceased && "text-zinc-400 dark:text-zinc-500")}>{p.name}</span>
           {p.nickname && <span className="truncate text-xs text-zinc-400">“{p.nickname}”</span>}
           {p.favorite && <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" />}
         </span>

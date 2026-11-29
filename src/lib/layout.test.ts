@@ -3,7 +3,7 @@ import { saveChanges } from "../ai/tools";
 import { buildFamilyLayout, NODE_W, splitHouseholds } from "./familyLayout";
 import { applyOps, newNote, newPerson, relationshipOp } from "./ops";
 import { buildConnectionIndex } from "./relationships";
-import { SELF_ID, householdRelation, migrationOps, relationFromText } from "./self";
+import { SELF_ID, householdRelation, lifeYears, migrationOps, relationFromText } from "./self";
 import { emptyDataset, type Dataset, type Person, type RelType } from "./types";
 
 function world() {
@@ -317,6 +317,18 @@ describe("kinship", () => {
     // Sam & Daniel's son sits with them, not in a separate "Through Daniel" card
     expect(friends.memberIds).toContain(w.people.james!.id);
     expect(friends.blocks.some((b) => b.tree && b.ids.includes(w.people.james!.id))).toBe(true);
+  });
+
+  it("marks people who have passed away", () => {
+    const w = ourMap();
+    const dad = w.people.dad!.id;
+    const gpa = w.P("gpa", "Joe Riley");
+    w.R(dad, gpa, "child");
+    const out = saveChanges(w.d, { people: [{ id: gpa, deceased: true, death_date: "2019", birthday: "1938-02-03", gender: "male" }] });
+    const d = applyOps(w.d, out.ops);
+    expect(d.people[gpa]!.deceased).toBe(true);
+    expect(householdRelation(gpa, d, buildConnectionIndex(d)).text).toBe("Your late grandpa");
+    expect(lifeYears(d.people[gpa]!)).toBe("1938–2019");
   });
 
   it("splits a big family into households, siblings in birth order", () => {

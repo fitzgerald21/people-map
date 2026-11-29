@@ -2,7 +2,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { getData, useData } from "../data/store";
-import { normalizeBirthday } from "../lib/dates";
+import { isPartialDate, normalizeBirthday } from "../lib/dates";
 import { applyOps, newPerson, relationshipOp } from "../lib/ops";
 import { REL_DEFS, firstName, roleOfOther } from "../lib/relationships";
 import { SELF_ID, partnerOf, relationFromText } from "../lib/self";
@@ -17,6 +17,8 @@ type Draft = {
   name: string;
   nickname: string;
   gender: "" | "female" | "male";
+  deceased: boolean;
+  deathDate: string;
   meType: RelType | "";
   meLabel: string;
   alsoPartner: boolean;
@@ -74,6 +76,8 @@ function toDraft(p: Person | undefined, initialName: string, d: Dataset): Draft 
     name: p?.name ?? initialName,
     nickname: p?.nickname ?? "",
     gender: p?.gender ?? "",
+    deceased: !!p?.deceased,
+    deathDate: p?.deathDate ?? "",
     meType,
     meLabel: me.rel?.label ?? legacy?.label ?? "",
     alsoPartner: !!(p && partner && meType && between(d, p.id, partner.id).some((r) => roleOfOther(r, partner.id) === meType)),
@@ -123,6 +127,8 @@ export function PersonFormModal() {
       name,
       nickname: clean(d.nickname),
       gender: d.gender || undefined,
+      deceased: d.deceased || undefined,
+      deathDate: d.deceased && isPartialDate(d.deathDate.trim()) ? d.deathDate.trim() : undefined,
       occupation: clean(d.occupation),
       company: clean(d.company),
       location: clean(d.location),
@@ -288,6 +294,22 @@ export function PersonFormModal() {
                 />
               </div>
             </Field>
+            {!isSelf && (
+              <div className="sm:col-span-2">
+                <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+                  <input type="checkbox" checked={d.deceased} onChange={(e) => set("deceased", e.target.checked)} className="size-4 accent-brand-600" />
+                  Passed away
+                </label>
+                {d.deceased && (
+                  <input
+                    className="input mt-2"
+                    value={d.deathDate}
+                    onChange={(e) => set("deathDate", e.target.value)}
+                    placeholder="When (optional): 2019, 2019-04 or 2019-04-12"
+                  />
+                )}
+              </div>
+            )}
             <Field label="Email">
               <input className="input" type="email" value={d.email} onChange={(e) => set("email", e.target.value)} />
             </Field>

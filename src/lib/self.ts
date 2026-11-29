@@ -72,6 +72,23 @@ export function householdRelation(
   conns: Map<string, Connection[]>,
   partner = partnerOf(data, conns),
 ): HouseholdRelation {
+  const r = relationInner(personId, data, conns, partner);
+  // "Your late grandpa", "Sam's late dad"
+  if (data.people[personId]?.deceased && r.text) r.text = r.text.replace(/^(Your |[^ ]+'s )(?!late )/, "$1late ");
+  return r;
+}
+
+/** "1938–2019", "d. 2019" or "" — for people who have passed away. */
+export function lifeYears(p: Pick<Person, "birthday" | "deceased" | "deathDate">): string {
+  if (!p.deceased) return "";
+  const born = p.birthday && /^\d{4}/.test(p.birthday) ? p.birthday.slice(0, 4) : "";
+  const died = p.deathDate?.slice(0, 4) ?? "";
+  if (born && died) return `${born}–${died}`;
+  if (died) return `d. ${died}`;
+  return "Passed away";
+}
+
+function relationInner(personId: string, data: Dataset, conns: Map<string, Connection[]>, partner: Person | undefined): HouseholdRelation {
   if (personId === SELF_ID) return { side: "self", text: "You" };
   const person = data.people[personId];
   const mine = (conns.get(personId) ?? []).find((c) => c.person.id === SELF_ID);

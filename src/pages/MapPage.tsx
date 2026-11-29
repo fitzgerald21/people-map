@@ -11,7 +11,7 @@ import { REL_DEFS, type RelGroup } from "../lib/relationships";
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 import { search } from "../lib/search";
-import { SELF_ID, householdRelation } from "../lib/self";
+import { SELF_ID, householdRelation, lifeYears } from "../lib/self";
 import type { Person } from "../lib/types";
 import { colorFor, initials } from "../lib/util";
 
@@ -64,8 +64,8 @@ export default function MapPage() {
     if (organize !== "close") return null;
     const v = new Set<string>();
     const home = fullFamily.groupOf.get(SELF_ID);
-    // Your household plus both families beside it.
-    for (const [id, g] of fullFamily.groupOf) if (home && (g === home || g.startsWith(`${home}:side:`))) v.add(id);
+    // Your household plus both families beside it (each parent's side stays folded up behind them).
+    for (const [id, g] of fullFamily.groupOf) if (home && (g === home || (g.startsWith(`${home}:side:`) && !g.includes(":ext:")))) v.add(id);
     for (const hub of [SELF_ID, fullFamily.partnerId]) if (hub) for (const c of conns.get(hub) ?? []) v.add(c.person.id);
     for (const ids of opened.values()) for (const id of ids) if (people[id]) v.add(id);
     return v;
@@ -89,7 +89,7 @@ export default function MapPage() {
     if (!id || !layout.nodes.has(id) || !size.w) return;
     // Frame the person and everyone connected to them, above the info card on phones.
     const hubs = new Set([SELF_ID, layout.partnerId]);
-    const pts = [id, ...(conns.get(id) ?? []).map((c) => c.person.id).filter((x) => !hubs.has(x))]
+    const pts = [id, ...peopleOf(id).filter((x) => !hubs.has(x))]
       .map((x) => layout.nodes.get(x))
       .filter((n): n is NonNullable<typeof n> => !!n);
     const minX = Math.min(...pts.map((p) => p.x)) - NODE_R - 60;
@@ -104,11 +104,20 @@ export default function MapPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout]);
 
+  /** "Dad's side" (grandparents, aunts, cousins) folds up behind Dad in the close view. */
+  const sideOf = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const g of fullFamily.groups) {
+      if (!g.id.includes(":ext:")) continue;
+      for (const n of fullFamily.nodes.values()) if (n.groupId === g.id && n.ghostOf && n.ghostLinked) m.set(n.ghostOf, [...(m.get(n.ghostOf) ?? []), ...g.memberIds]);
+    }
+    return m;
+  }, [fullFamily]);
+  /** People connected to someone: direct links plus their folded-up side of the family. */
+  const peopleOf = useCallback((id: string) => [...new Set([...(conns.get(id) ?? []).map((c) => c.person.id), ...(sideOf.get(id) ?? [])])], [conns, sideOf]);
+
   /** Someone's people that are hidden in the close view. */
-  const hiddenOf = useCallback(
-    (id: string) => new Set(visible ? (conns.get(id) ?? []).filter((c) => !visible.has(c.person.id)).map((c) => c.person.id) : []),
-    [visible, conns],
-  );
+  const hiddenOf = useCallback((id: string) => new Set(visible ? peopleOf(id).filter((x) => !visible.has(x)) : []), [visible, peopleOf]);
   const hiddenCount = (id: string) => hiddenOf(id).size;
   // "+N" badges to show someone's people, and "−" to fold them back up. Each badge works on
   // its own: a couple's badge is for the people they share (their kids); each person's badge
@@ -119,7 +128,7 @@ export default function MapPage() {
     /** Hidden people of `id`, as if badge `key` were closed. */
     const hiddenAs = (id: string, key: string) => {
       const mine = new Set(opened.get(key) ?? []);
-      return new Set((conns.get(id) ?? []).map((c) => c.person.id).filter((x) => !visible.has(x) || (mine.has(x) && ![...opened].some(([k, ids]) => k !== key && ids.includes(x)))));
+      return new Set(peopleOf(id).filter((x) => !visible.has(x) || (mine.has(x) && ![...opened].some(([k, ids]) => k !== key && ids.includes(x)))));
     };
     const push = (key: string, ids: string[], x: number, y: number) => {
       if (opened.has(key)) out.push({ key, ids: opened.get(key)!, label: "−", x, y });
@@ -147,7 +156,7 @@ export default function MapPage() {
       push(n.id, [...hiddenAs(n.id, n.id)], n.x + NODE_R, n.y + NODE_R - 6);
     }
     return out;
-  }, [visible, layout, people, conns, opened]);
+  }, [visible, layout, people, peopleOf, opened]);
 
   // Short relation under each name on the map ("Dad", "Coworker & friend", "Jordan's friend").
   const labels = useMemo(() => {
@@ -160,6 +169,8 @@ export default function MapPage() {
       if (r.side === "mine" || r.side === "partner") m.set(id, cap(first.replace(/^Your /, "")));
       else if (r.side === "shared") m.set(id, first.startsWith("Your ") ? cap(first.replace(/^Your /, "")) : first.replace(/ of you & .+$/, " of both"));
       else if (r.side === "theirs") m.set(id, first);
+      const p = people[id]!;
+      if (p.deceased) m.set(id, [cap((m.get(id) ?? "").replace(/^Late /, "")), lifeYears(p)].filter(Boolean).join(" · "));
     }
     return m;
   }, [layout, people, relationships, conns]);
@@ -682,11 +693,11 @@ const PersonNode = memo(function PersonNode({
   return (
     <g transform={`translate(${x},${y})`} opacity={dim ? 0.28 : 1} onClick={onSelect} className="cursor-pointer" role="button" aria-label={p.name}>
       {selected && <circle r={NODE_R + 7} fill="none" stroke="#6366f1" strokeWidth={3} />}
-      <circle r={NODE_R} fill={me ? "#4f46e5" : colorFor(p.id)} className="stroke-white dark:stroke-zinc-900" strokeWidth={3} />
+      <circle r={NODE_R} fill={me ? "#4f46e5" : p.deceased ? "#71717a" : colorFor(p.id)} fillOpacity={p.deceased ? 0.55 : 1} className="stroke-white dark:stroke-zinc-900" strokeWidth={3} />
       <text textAnchor="middle" dy="0.35em" fill="white" className="pointer-events-none text-[15px] font-semibold">
         {me ? "You" : initials(p.name)}
       </text>
-      <text textAnchor="middle" y={NODE_R + 18} className="pointer-events-none fill-zinc-700 text-[12.5px] font-medium dark:fill-zinc-200">
+      <text textAnchor="middle" y={NODE_R + 18} className={p.deceased ? "pointer-events-none fill-zinc-400 text-[12.5px] font-medium dark:fill-zinc-500" : "pointer-events-none fill-zinc-700 text-[12.5px] font-medium dark:fill-zinc-200"}>
         {label}
       </text>
       {sub && (

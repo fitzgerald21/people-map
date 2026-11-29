@@ -26,7 +26,7 @@ import { TagChip } from "../components/TagInput";
 import { toast } from "../components/toastStore";
 import { useUI } from "../components/uiStore";
 import { getData, useConnectionIndex, useData } from "../data/store";
-import { SELF_ID, displayName, householdRelation } from "../lib/self";
+import { SELF_ID, displayName, householdRelation, lifeYears } from "../lib/self";
 import {
   ageFromBirthday,
   daysUntilBirthday,
@@ -120,6 +120,7 @@ function Header({ person }: { person: Person }) {
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-zinc-500">
           {person.nickname && <span>“{person.nickname}”</span>}
           {rel?.text && <span className="chip bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">{rel.text}</span>}
+          {person.deceased && <span className="chip bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">Passed away{lifeYears(person) !== "Passed away" ? ` · ${lifeYears(person)}` : ""}</span>}
           {job && (
             <span className="inline-flex items-center gap-1">
               <Briefcase className="size-3.5" /> {job}
@@ -281,8 +282,8 @@ function Details({ person }: { person: Person }) {
       value: (
         <>
           {formatBirthday(person.birthday)}
-          {age !== undefined && <span className="text-zinc-400"> · turns {age + (days === 0 ? 0 : 1)}</span>}
-          {days !== undefined && days <= 30 && (
+          {age !== undefined && !person.deceased && <span className="text-zinc-400"> · turns {age + (days === 0 ? 0 : 1)}</span>}
+          {days !== undefined && days <= 30 && !person.deceased && (
             <span className="chip ml-2 bg-pink-100 text-pink-700 dark:bg-pink-500/15 dark:text-pink-300">{days === 0 ? "Today!" : `in ${days}d`}</span>
           )}
         </>

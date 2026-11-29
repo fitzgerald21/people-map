@@ -11,6 +11,10 @@ export interface Person {
   isSelf?: boolean;
   /** Only used for words like sister/brother, mom/dad, niece/nephew. */
   gender?: "female" | "male";
+  /** Has passed away. Shown grayed out; left out of reminders. */
+  deceased?: boolean;
+  /** When they passed (YYYY, YYYY-MM or YYYY-MM-DD), if known. */
+  deathDate?: string;
   nickname?: string;
   /**
    * Legacy free-text relation to the user ("Sister"). New data links people to the

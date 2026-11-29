@@ -9,13 +9,14 @@ const SIZES = {
   xl: "size-20 text-2xl",
 };
 
-export function Avatar({ person, size = "md", className }: { person: Pick<Person, "id" | "name">; size?: keyof typeof SIZES; className?: string }) {
+export function Avatar({ person, size = "md", className }: { person: Pick<Person, "id" | "name"> & { deceased?: boolean }; size?: keyof typeof SIZES; className?: string }) {
   return (
     <span
       aria-hidden
       className={cx(
         "inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-white select-none",
         SIZES[size],
+        person.deceased && "opacity-60 grayscale",
         className,
       )}
       style={{ backgroundColor: person.id === "me" ? "#4f46e5" : colorFor(person.id) }}

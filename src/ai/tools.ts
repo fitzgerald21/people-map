@@ -25,6 +25,8 @@ const PERSON_FIELDS = {
     enum: ["female", "male"],
     description: "Only when the user's words make it clear (wife, daughter, brother, mom, he/she). Used for labels like sister-in-law or nephew.",
   },
+  deceased: { type: "boolean", description: "true when the person has passed away; false to undo a mistake." },
+  death_date: { type: "string", description: "When they passed: YYYY, YYYY-MM or YYYY-MM-DD." },
   occupation: { type: "string", description: "Job title or what they do, e.g. 'Nurse', 'Software engineer'." },
   company: { type: "string" },
   location: { type: "string", description: "City / area they live in." },
@@ -212,6 +214,7 @@ const FIELD_MAP: Record<string, keyof Person> = {
   name: "name",
   nickname: "nickname",
   gender: "gender",
+  death_date: "deathDate",
   occupation: "occupation",
   company: "company",
   location: "location",
@@ -296,6 +299,10 @@ export function saveChanges(data: Dataset, input: Obj, _now = new Date()): ToolO
     for (const [key, field] of Object.entries(FIELD_MAP)) {
       let v = clean(p[key]);
       if (v === undefined) continue;
+      if (field === "deathDate" && !isPartialDate(v)) {
+        warnings.push(`Ignored invalid death_date "${v}" (use YYYY, YYYY-MM or YYYY-MM-DD).`);
+        continue;
+      }
       if (field === "gender") {
         v = v.toLowerCase();
         if (v !== "female" && v !== "male") continue;
@@ -313,6 +320,15 @@ export function saveChanges(data: Dataset, input: Obj, _now = new Date()): ToolO
         changed.push(FIELD_LABELS[field] ?? field);
       }
     }
+    if (typeof p.deceased === "boolean" && !!next.deceased !== p.deceased) {
+      if (p.deceased) next.deceased = true;
+      else {
+        delete next.deceased;
+        delete next.deathDate;
+      }
+      changed.push(p.deceased ? "passed away" : "not deceased");
+    }
+    if (next.deathDate && !next.deceased) next.deceased = true;
     for (const key of asStrArr(p.clear_fields)) {
       const field = FIELD_MAP[key] ?? (Object.values(FIELD_MAP).includes(key as keyof Person) ? (key as keyof Person) : undefined);
       if (!field || field === "name") continue;
@@ -563,6 +579,7 @@ function getPeople(data: Dataset, input: Obj) {
         ...(p.id === SELF_ID ? { is_user: true } : {}),
         nickname: p.nickname,
         gender: p.gender,
+        ...(p.deceased ? { deceased: true, ...(p.deathDate ? { death_date: p.deathDate } : {}) } : {}),
         ...(p.relationToMe ? { relation_to_me: p.relationToMe } : {}),
         occupation: p.occupation,
         company: p.company,
@@ -610,6 +627,7 @@ export function personLine(
   const kin = kinshipMap(data).get(p.id);
   if (kin) parts.push(`user's ${kin.word}`);
   if (p.gender) parts.push(p.gender);
+  if (p.deceased) parts.push(`deceased${p.deathDate ? ` ${p.deathDate}` : ""}`);
   if (p.nickname) parts.push(`aka ${p.nickname}`);
   if (p.relationToMe) parts.push(`your ${p.relationToMe.toLowerCase()}`);
   const job = [p.occupation, p.company && `@ ${p.company}`].filter(Boolean).join(" ");

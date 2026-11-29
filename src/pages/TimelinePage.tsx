@@ -43,6 +43,7 @@ export function upcomingItems(people: Record<string, Person>, relationships: Ret
   const dayMs = 86_400_000;
 
   for (const p of Object.values(people)) {
+    if (p.deceased) continue;
     const days = daysUntilBirthday(p.birthday, now);
     if (days === undefined) continue;
     const age = ageFromBirthday(p.birthday, now);
@@ -63,7 +64,7 @@ export function upcomingItems(people: Record<string, Person>, relationships: Ret
     const md = anniversaryKey(r.since);
     const a = people[r.a];
     const b = people[r.b];
-    if (!md || !a || !b) continue;
+    if (!md || !a || !b || a.deceased || b.deceased) continue;
     const days = daysUntilBirthday(md, now)!;
     const date = new Date(today.getTime() + days * dayMs);
     const years = date.getFullYear() - Number(r.since!.slice(0, 4));
@@ -125,7 +126,7 @@ export default function TimelinePage() {
       if (r.a === SELF_ID) close.add(r.b);
       if (r.b === SELF_ID) close.add(r.a);
     }
-    const missingBirthdays = [...close].map((id) => people[id]).filter((p): p is Person => !!p && !p.birthday);
+    const missingBirthdays = [...close].map((id) => people[id]).filter((p): p is Person => !!p && !p.birthday && !p.deceased);
     return { buckets, recent, missingBirthdays };
   }, [people, relationships, notes]);
 
