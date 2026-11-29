@@ -160,7 +160,23 @@ export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]
         // Your whole household appears (dotted) in its place in this family; the line back
         // to the middle starts from whoever belongs to this side.
         const order = [...home].sort((a, b) => (touches.includes(b) ? 1 : 0) - (touches.includes(a) ? 1 : 0));
-        protos.push({ key: `${key}:side:${i++}`, ids: piece, circle, group: "family", side: { label, ghosts: order, linked: touches } });
+        const sideKey = `${key}:side:${i++}`;
+        // Big families: grandparents, aunts, uncles and cousins become "Dad's side" / "Mom's side".
+        const { core, extended } = splitExtended(piece, touches, treeRels);
+        protos.push({ key: sideKey, ids: core, circle, group: "family", side: { label, ghosts: order, linked: touches } });
+        extended.forEach((ext, j) => {
+          const via = ext.touches;
+          const viaName = (id: string) => {
+            const isParent = treeRels.some((r) => r.type === "parent" && r.a === id && touches.includes(r.b));
+            const g = data.people[id]?.gender;
+            const name = firstName(data.people[id]!.name);
+            if (!isParent) return `${name}'s family`;
+            const word = g === "female" ? "mom" : g === "male" ? "dad" : undefined;
+            if (them && !me) return word ? `${firstName(partner!.name)}'s ${word}'s side` : `${name}'s side`;
+            return word ? `${word === "mom" ? "Mom" : "Dad"}'s side` : `${name}'s side`;
+          };
+          protos.push({ key: `${sideKey}:ext:${j}`, ids: ext.ids, circle, group: "family", side: { label: via.length === 1 ? viaName(via[0]!) : "Extended family", ghosts: via, linked: via } });
+        });
       }
       continue;
     }
@@ -286,8 +302,9 @@ export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]
       id: pr.key,
       kind: "family",
       circle: pr.circle,
-      title: familyTitle(pr.ids, data, partner, pr.circle === "household"),
-      subtitle: familySubtitle(pr),
+      // Extended branches are named for whose side they are ("Dad's side").
+      title: pr.key.includes(":ext:") && pr.side ? pr.side.label : familyTitle(pr.ids, data, partner, pr.circle === "household"),
+      subtitle: pr.key.includes(":ext:") ? "" : familySubtitle(pr),
       memberIds: pr.ids,
       blocks: [{ ids: pr.ids, tree: true, ghosts: pr.side?.ghosts, linked: pr.side?.linked }],
       x: 0,
@@ -463,7 +480,9 @@ export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]
   }
   if (!groups.length) Object.assign(bounds, { minX: 0, minY: 0, maxX: 0, maxY: 0 });
 
-  groups.sort((a, b) => CIRCLE_ORDER.indexOf(a.circle) - CIRCLE_ORDER.indexOf(b.circle) || b.memberIds.length - a.memberIds.length || a.title.localeCompare(b.title));
+  // Your household first, then your families (yours, then your partner's), then everyone else.
+  const rank = (g: Group) => (g.circle === "household" ? 0 : g.id.includes(":side:") ? 1 + (g.id.includes(":ext:") ? 1 : 0) + (g.circle === "theirs" ? 2 : 0) : 10 + CIRCLE_ORDER.indexOf(g.circle));
+  groups.sort((a, b) => rank(a) - rank(b) || b.memberIds.length - a.memberIds.length || a.title.localeCompare(b.title));
   const homeUnit = hasSelf ? [SELF_ID, ...(partner ? [partner.id] : [])] : [];
   for (const r of rels) if (r.type === "parent" && homeUnit.includes(r.a) && !homeUnit.includes(r.b) && groupOf.get(r.b) === groupOf.get(SELF_ID)) homeUnit.push(r.b);
   return { groups, groupOf, nodes, edges, crossLinks, groupLinks, bounds, partnerId: partner?.id, homeUnit };
@@ -714,8 +733,10 @@ function pack(groups: Group[], links: GroupLink[], hasPartner: boolean) {
   const centerOf = (g: Group) => ({ x: g.x + g.w / 2, y: g.y + g.h / 2 });
 
   const household = groups.find((g) => g.circle === "household");
+  const isExt = (g: Group) => (g.id.includes(":ext:") ? 1 : 0);
   const ordered = [...groups].sort(
-    (a, b) => CIRCLE_ORDER.indexOf(a.circle) - CIRCLE_ORDER.indexOf(b.circle) || b.memberIds.length - a.memberIds.length || a.id.localeCompare(b.id),
+    (a, b) =>
+      CIRCLE_ORDER.indexOf(a.circle) - CIRCLE_ORDER.indexOf(b.circle) || isExt(a) - isExt(b) || b.memberIds.length - a.memberIds.length || a.id.localeCompare(b.id),
   );
   const strength = (a: string, b: string) => links.find((l) => (l.a === a && l.b === b) || (l.a === b && l.b === a))?.weight ?? 0;
 
@@ -729,9 +750,10 @@ function pack(groups: Group[], links: GroupLink[], hasPartner: boolean) {
     // Where should it go? Next to whatever it's most connected to.
     let anchor = household ?? placed[0]!;
     let pref: number | undefined;
-    if (g.circle === "shared") pref = Math.PI / 2;
-    else if (g.circle === "mine") pref = hasPartner ? Math.PI : undefined;
-    else if (g.circle === "theirs") pref = 0;
+    const ext = g.id.includes(":ext:");
+    if (!ext && g.circle === "shared") pref = Math.PI / 2;
+    else if (!ext && g.circle === "mine") pref = hasPartner ? Math.PI : undefined;
+    else if (!ext && g.circle === "theirs") pref = 0;
     else {
       let best = 0;
       for (const p of placed) {
@@ -806,4 +828,56 @@ export function splitHouseholds(memberIds: string[], data: Dataset): string[][] 
   }
   for (const id of memberIds) if (!used.has(id)) out.push([id]);
   return out;
+}
+
+// ---------------------------------------------------------------------------
+
+/**
+ * Split one side's family into the immediate family (your parents, siblings and their
+ * households) and the extended branches hanging off it (each parent's parents,
+ * siblings and cousins), so a big family doesn't become one enormous card.
+ */
+export function splitExtended(piece: string[], anchors: string[], treeRels: Relationship[]): { core: string[]; extended: Array<{ ids: string[]; touches: string[] }> } {
+  const inPiece = new Set(piece);
+  const parents = treeRels.filter((r) => r.type === "parent" && anchors.includes(r.b) && inPiece.has(r.a)).map((r) => r.a);
+  if (!parents.length) return { core: piece, extended: [] };
+  const core = new Set(parents);
+  const isMate = (r: Relationship) => r.type === "spouse" || r.type === "partner";
+  let grew = true;
+  while (grew) {
+    grew = false;
+    const add = (id: string) => {
+      if (inPiece.has(id) && !core.has(id)) {
+        core.add(id);
+        grew = true;
+      }
+    };
+    for (const r of treeRels) {
+      // descendants of anyone in the core
+      if (r.type === "parent" && core.has(r.a)) add(r.b);
+      // spouses: the other parent, siblings' husbands and wives, and so on
+      if (isMate(r)) {
+        if (core.has(r.a)) add(r.b);
+        if (core.has(r.b)) add(r.a);
+      }
+      // your siblings (and theirs), even without parents recorded
+      if (r.type === "sibling") {
+        const sibOfCore = (x: string) => (anchors.includes(x) || (core.has(x) && !parents.includes(x)));
+        if (sibOfCore(r.a)) add(r.b);
+        if (sibOfCore(r.b)) add(r.a);
+      }
+    }
+  }
+  const rest = piece.filter((id) => !core.has(id));
+  if (!rest.length) return { core: piece, extended: [] };
+  const up = new Map<string, string>(rest.map((id) => [id, id]));
+  const f = (x: string): string => (up.get(x) === x ? x : f(up.get(x)!));
+  for (const r of treeRels) if (up.has(r.a) && up.has(r.b)) up.set(f(r.a), f(r.b));
+  const groups = new Map<string, string[]>();
+  for (const id of rest) groups.set(f(id), [...(groups.get(f(id)) ?? []), id]);
+  const extended = [...groups.values()].map((ids) => ({
+    ids,
+    touches: [...core].filter((c) => treeRels.some((r) => (r.a === c && ids.includes(r.b)) || (r.b === c && ids.includes(r.a)))),
+  }));
+  return { core: piece.filter((id) => core.has(id)), extended };
 }

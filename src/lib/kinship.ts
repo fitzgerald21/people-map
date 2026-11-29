@@ -1,7 +1,7 @@
 /**
  * Family terms relative to the user: "dad", "sister-in-law", "nephew", "cousin"...
  * Found by walking family links (parent / child / spouse / sibling) out from the
- * user, up to three steps, and naming the shortest path that has a name.
+ * user, up to four steps, and naming the shortest path that has a name.
  */
 const SELF_ID = "me"; // (not imported from ./self to avoid a cycle)
 import type { Dataset, Person } from "./types";
@@ -21,6 +21,7 @@ const TERMS: Record<string, [string, string, string]> = {
   niblings: ["niece/nephew", "niece", "nephew"],
   auntUncle: ["aunt/uncle", "aunt", "uncle"],
   cousin: ["cousin", "cousin", "cousin"],
+  greatAuntUncle: ["great-aunt/uncle", "great-aunt", "great-uncle"],
   parentInLaw: ["parent-in-law", "mother-in-law", "father-in-law"],
   siblingInLaw: ["sibling-in-law", "sister-in-law", "brother-in-law"],
   childInLaw: ["child-in-law", "daughter-in-law", "son-in-law"],
@@ -55,6 +56,9 @@ const PATHS: Array<[string, string]> = [
   ["PPC", "auntUncle"],
   ["PBS", "auntUncle"],
   ["PBC", "cousin"],
+  ["PPCC", "cousin"],
+  ["PPCS", "auntUncle"],
+  ["PPPC", "greatAuntUncle"],
 ];
 const PATH_RANK = new Map(PATHS.map(([p, t], i) => [p, { term: t, rank: i }]));
 
@@ -97,7 +101,7 @@ export function kinshipMap(data: Pick<Dataset, "people" | "relationships">): Map
       const cur = best.get(node);
       if (hit && (!cur || path.length < cur.len || (path.length === cur.len && hit.rank < cur.rank))) best.set(node, { term: hit.term, len: path.length, rank: hit.rank });
     }
-    if (path.length >= 3) return;
+    if (path.length >= 4) return;
     for (const [next, s] of adj.get(node) ?? []) {
       if (seen.has(next)) continue;
       seen.add(next);

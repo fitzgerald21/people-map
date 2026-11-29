@@ -505,6 +505,12 @@ function curve(a: { x: number; y: number }, b: { x: number; y: number }) {
 
 const GroupLinks = memo(function GroupLinks({ layout, dim }: { layout: FamilyLayout; dim: boolean }) {
   const byId = new Map(layout.groups.map((g) => [g.id, g]));
+  const ghostPairs = new Set<string>();
+  for (const n of layout.nodes.values()) {
+    if (!n.ghostOf || !n.ghostLinked) continue;
+    const real = layout.nodes.get(n.ghostOf);
+    if (real) ghostPairs.add(`${n.groupId}|${real.groupId}`).add(`${real.groupId}|${n.groupId}`);
+  }
   return (
     <g opacity={dim ? 0.25 : 0.55}>
       {layout.groupLinks.map((l) => {
@@ -514,9 +520,8 @@ const GroupLinks = memo(function GroupLinks({ layout, dim }: { layout: FamilyLay
         const ca = { x: a.x + a.w / 2, y: a.y + a.h / 2 };
         const cb = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
         const other = a.circle === "household" ? b : a;
-        // Your family groups are tied to you by the dotted stand-ins instead.
-        const home = a.circle === "household" ? a : b.circle === "household" ? b : undefined;
-        if (home && other.id.startsWith(`${home.id}:side:`)) return null;
+        // Groups tied together by a dotted stand-in get that line instead.
+        if (ghostPairs.has(`${a.id}|${b.id}`)) return null;
         return (
           <path
             key={`${l.a}|${l.b}`}

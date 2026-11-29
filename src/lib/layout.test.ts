@@ -203,6 +203,46 @@ describe("kinship", () => {
     expect(householdRelation(w.people.james!.id, w.d, conns).text).toMatch(/'s child$/);
   });
 
+  it("puts grandparents, aunts and cousins in Dad's side / Mom's side", () => {
+    const w = ourMap();
+    const gender = (k: string, g: "female" | "male") => {
+      const p = w.d.people[w.people[k]!.id]!;
+      w.d = applyOps(w.d, [{ type: "put", collection: "people", doc: { ...p, gender: g } }]);
+    };
+    const dad = w.people.dad!.id;
+    const mom = w.people.mom!.id;
+    const gma = w.P("gma", "Rose Riley");
+    const gpa = w.P("gpa", "Joe Riley");
+    w.R(gma, gpa, "spouse");
+    w.R(dad, gma, "child");
+    w.R(dad, gpa, "child");
+    const aunt = w.P("aunt", "Sue Riley");
+    w.R(aunt, gma, "child");
+    w.R(aunt, gpa, "child");
+    const cousin = w.P("cousin", "Max Riley");
+    w.R(cousin, aunt, "child");
+    const mgma = w.P("mgma", "Ida Moss");
+    w.R(mom, mgma, "child");
+    gender("dad", "male");
+    gender("mom", "female");
+    gender("gma", "female");
+    gender("aunt", "female");
+    const conns = buildConnectionIndex(w.d);
+    const L = buildFamilyLayout(w.d, conns);
+    const dads = L.groups.find((g) => g.title === "Dad's side")!;
+    expect(dads.memberIds.sort()).toEqual([gma, gpa, aunt, cousin].sort());
+    expect(L.groups.find((g) => g.title === "Mom's side")!.memberIds).toEqual([mgma]);
+    const core = L.groups.find((g) => g.subtitle === "Your family")!;
+    expect(core.memberIds).toContain(dad);
+    expect(core.memberIds).not.toContain(gma);
+    // Dad is dotted into his side, linked back
+    expect([...L.nodes.values()].some((n) => n.groupId === dads.id && n.ghostOf === dad && n.ghostLinked)).toBe(true);
+    const t = (id: string) => householdRelation(id, w.d, conns).text;
+    expect(t(gma)).toBe("Your grandma");
+    expect(t(aunt)).toBe("Your aunt");
+    expect(t(cousin)).toBe("Your cousin");
+  });
+
   it("splits a big family into households, siblings in birth order", () => {
     const w = ourMap();
     const sis = w.d.people[w.people.sis!.id]!;

@@ -232,17 +232,20 @@ function GroupCard({ g, activeId, tag }: { g: Group; activeId?: string; tag: str
     const p = data.people[id];
     return !!p && (!tag || p.tags.includes(tag) || p.id === SELF_ID);
   };
+  const memberSet = new Set(g.memberIds);
   // Break the card into households (couple + kids), your own first.
   const order = (ids: string[]) => g.memberIds.filter((id) => ids.includes(id));
   let parts = g.blocks.flatMap((b) => (b.tree ? splitHouseholds(order(b.ids), data) : b.ids.map((id) => [id])));
   if (g.circle === "household")
     parts = [...parts.filter((h) => h.includes(SELF_ID)).map((h) => [SELF_ID, ...h.filter((x) => x !== SELF_ID)]), ...parts.filter((h) => !h.includes(SELF_ID))];
+  // Name the family member first ("Ray & Cara"), then the person they married.
+  const hasParents = (id: string) => Object.values(data.relationships).some((r) => r.type === "parent" && r.b === id && memberSet.has(r.a));
+  parts = parts.map((h) => (h.length > 1 && h[0] !== SELF_ID && !hasParents(h[0]!) && hasParents(h[1]!) ? [h[1]!, h[0]!, ...h.slice(2)] : h));
   parts = parts.map((h) => h.filter(show)).filter((h) => h.length);
   const total = parts.reduce((n, h) => n + h.length, 0);
   if (!total || (tag && parts.flat().every((id) => id === SELF_ID))) return null;
   const multi = parts.filter((h) => h.length > 1).length;
   const headers = multi >= 2 || (g.kind === "bucket" && multi >= 1);
-  const memberSet = new Set(g.memberIds);
   const color = CIRCLE_COLORS[g.circle];
 
   const isMate = (a: string, b: string) =>
