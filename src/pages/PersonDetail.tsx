@@ -26,6 +26,7 @@ import { TagChip } from "../components/TagInput";
 import { toast } from "../components/toastStore";
 import { useUI } from "../components/uiStore";
 import { getData, useConnectionIndex, useData } from "../data/store";
+import { SELF_ID, displayName, householdRelation } from "../lib/self";
 import {
   ageFromBirthday,
   daysUntilBirthday,
@@ -98,22 +99,27 @@ function Header({ person }: { person: Person }) {
   };
 
   const job = [person.occupation, person.company].filter(Boolean).join(" at ");
+  const data = useData();
+  const conns = useConnectionIndex();
+  const isSelf = person.id === SELF_ID;
+  const rel = isSelf ? undefined : householdRelation(person.id, data, conns);
 
   return (
     <div className="flex items-start gap-4">
-      <Avatar person={person} size="xl" />
+      <Avatar person={isSelf ? { id: person.id, name: "You" } : person} size="xl" />
       <div className="min-w-0 flex-1 pt-1">
         <div className="flex items-start gap-2">
-          <h1 className="min-w-0 text-2xl font-bold tracking-tight break-words">{person.name}</h1>
+          <h1 className="min-w-0 text-2xl font-bold tracking-tight break-words">
+            {person.name}
+            {isSelf && <span className="ml-2 text-base font-medium text-zinc-400">(you)</span>}
+          </h1>
           <button onClick={toggleFav} className="mt-1 shrink-0" aria-label={person.favorite ? "Unfavorite" : "Favorite"}>
             <Star className={cx("size-5 transition", person.favorite ? "fill-amber-400 text-amber-400" : "text-zinc-300 hover:text-amber-400 dark:text-zinc-600")} />
           </button>
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-zinc-500">
           {person.nickname && <span>“{person.nickname}”</span>}
-          {person.relationToMe && (
-            <span className="chip bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">Your {person.relationToMe.toLowerCase()}</span>
-          )}
+          {rel?.text && <span className="chip bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">{rel.text}</span>}
           {job && (
             <span className="inline-flex items-center gap-1">
               <Briefcase className="size-3.5" /> {job}
@@ -156,9 +162,11 @@ function Header({ person }: { person: Person }) {
               >
                 Merge duplicate…
               </MenuItem>
-              <MenuItem icon={Trash2} onClick={remove} danger>
-                Delete
-              </MenuItem>
+              {!isSelf && (
+                <MenuItem icon={Trash2} onClick={remove} danger>
+                  Delete
+                </MenuItem>
+              )}
             </div>
           </>
         )}
@@ -308,7 +316,7 @@ function Details({ person }: { person: Person }) {
             <dd className="min-w-0 flex-1 break-words">
               <span className="text-zinc-500">{f.label}:</span> {f.value}
             </dd>
-            <button className="text-zinc-300 opacity-0 transition group-hover:opacity-100 hover:text-red-500" onClick={() => removeFact(f.id)} aria-label={`Remove ${f.label}`}>
+            <button className="text-zinc-300 transition md:opacity-0 md:group-hover:opacity-100 hover:text-red-500" onClick={() => removeFact(f.id)} aria-label={`Remove ${f.label}`}>
               <X className="size-3.5" />
             </button>
           </div>
@@ -359,17 +367,18 @@ function Connections({ person, conns }: { person: Person; conns: Connection[] })
                   list.map((c) => (
                     <div key={c.rel.id} className="group flex items-center gap-2.5 rounded-xl px-1.5 py-1 hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
                       <Link to={`/people/${c.person.id}`} className="flex min-w-0 flex-1 items-center gap-2.5">
-                        <Avatar person={c.person} size="sm" />
+                        <Avatar person={c.person.id === SELF_ID ? { id: SELF_ID, name: "You" } : c.person} size="sm" />
                         <span className="min-w-0">
-                          <span className="block truncate text-sm font-medium">{c.person.name}</span>
+                          <span className="block truncate text-sm font-medium">{displayName(c.person)}</span>
                           <span className="block truncate text-xs text-zinc-500">
                             {REL_DEFS[type].label}
                             {c.rel.label && ` · ${c.rel.label}`}
+                            {c.rel.since && ` · since ${formatPartialDate(c.rel.since)}`}
                           </span>
                         </span>
                       </Link>
                       <button
-                        className="text-zinc-300 opacity-0 transition group-hover:opacity-100 hover:text-red-500 focus:opacity-100"
+                        className="text-zinc-300 transition md:opacity-0 md:group-hover:opacity-100 hover:text-red-500 focus:opacity-100"
                         onClick={() => disconnect(c)}
                         aria-label={`Remove connection to ${c.person.name}`}
                       >
@@ -393,10 +402,12 @@ function AddConnectionModal({ open, onClose, person, exclude }: { open: boolean;
   const [pick, setPick] = useState<{ person: Person } | { newName: string } | null>(null);
   const [role, setRole] = useState<RelType>("friend");
   const [label, setLabel] = useState("");
+  const [since, setSince] = useState("");
 
   const close = () => {
     setPick(null);
     setLabel("");
+    setSince("");
     setRole("friend");
     onClose();
   };
@@ -414,7 +425,7 @@ function AddConnectionModal({ open, onClose, person, exclude }: { open: boolean;
       data.people = { ...data.people, [p.id]: p };
     }
     // The other person is <role> of this person.
-    const op = relationshipOp(data, otherId, person.id, role, label.trim() || undefined);
+    const op = relationshipOp(data, otherId, person.id, role, label.trim() || undefined, (role === "spouse" || role === "partner") && isPartialDate(since) ? since : undefined);
     if (op) ops.push(op);
     commit(ops);
     toast("Connected", { tone: "success" });
@@ -446,7 +457,7 @@ function AddConnectionModal({ open, onClose, person, exclude }: { open: boolean;
       ) : (
         <div className="space-y-4">
           <div className="text-sm">
-            <strong>{otherName}</strong> is {firstNameOf(person.name)}'s…
+            <strong>{otherName}</strong> is {person.id === SELF_ID ? "your" : `${firstNameOf(person.name)}'s`}…
           </div>
           <div className="flex flex-wrap gap-1.5">
             {REL_TYPES.map((t) => (
@@ -464,6 +475,12 @@ function AddConnectionModal({ open, onClose, person, exclude }: { open: boolean;
               </button>
             ))}
           </div>
+          {(role === "spouse" || role === "partner") && (
+            <label className="block">
+              <span className="label">{role === "spouse" ? "Wedding date (for anniversaries)" : "Together since"}</span>
+              <input type="date" className="input" value={since} onChange={(e) => setSince(e.target.value)} />
+            </label>
+          )}
           <label className="block">
             <span className="label">Context (optional)</span>
             <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="from yoga, cousin, college roommate…" onKeyDown={(e) => e.key === "Enter" && save()} />
@@ -551,7 +568,7 @@ function NoteItem({ note, personId, people, highlight }: { note: Note; personId:
             </span>
           </span>
         )}
-        <span className="ml-auto flex gap-1 opacity-0 transition group-hover:opacity-100">
+        <span className="ml-auto flex gap-1 transition md:opacity-0 md:group-hover:opacity-100">
           <button onClick={() => setEditing(true)} className="hover:text-zinc-900 dark:hover:text-white" aria-label="Edit note">
             <Pencil className="size-3.5" />
           </button>

@@ -1,4 +1,4 @@
-import { CalendarDays, GitMerge, Link2, StickyNote, Trash2, Unlink, UserPen, UserPlus } from "lucide-react";
+import { CalendarDays, GitMerge, Link2, Pencil, StickyNote, Trash2, Unlink, UserPen, UserPlus } from "lucide-react";
 import { Link } from "react-router";
 import { describeChange, type Change } from "../ai/tools";
 import { useData } from "../data/store";
@@ -9,6 +9,8 @@ const ICONS = {
   connected: Link2,
   disconnected: Unlink,
   noted: StickyNote,
+  noteUpdated: Pencil,
+  noteDeleted: Trash2,
   merged: GitMerge,
   deleted: Trash2,
 };

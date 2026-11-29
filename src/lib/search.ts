@@ -39,10 +39,16 @@ export function buildSearchIndex(data: Dataset, conns: Map<string, Connection[]>
     add("Notes", p.about);
     add("Email", p.email);
     add("Phone", p.phone?.replace(/\D/g, ""));
-    const related: Array<[string, string]> = (conns.get(p.id) ?? []).map((c) => [
-      `${REL_DEFS[c.role].label}: ${c.person.name}`,
-      norm(`${c.person.name} ${c.person.nickname ?? ""} ${c.rel.label ?? ""}`),
-    ]);
+    const related: Array<[string, string]> = [];
+    for (const c of conns.get(p.id) ?? []) {
+      if (c.person.id === "me") {
+        const mine = REL_DEFS[REL_DEFS[c.role].inverse].label;
+        add(`Your ${mine.toLowerCase()}`, `your ${mine} ${c.rel.label ?? ""}`);
+      } else {
+        related.push([`${REL_DEFS[c.role].label}: ${c.person.name}`, norm(`${c.person.name} ${c.person.nickname ?? ""} ${c.rel.label ?? ""}`)]);
+      }
+    }
+    if (p.id === "me") add("You", "you me myself");
     const name = norm(p.name);
     return {
       person: p,

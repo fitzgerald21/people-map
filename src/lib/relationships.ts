@@ -151,7 +151,7 @@ export function describeConnections(conns: Connection[] | undefined, max = 2): s
   for (const c of conns.slice(0, max)) {
     // c.role is the other's role; describe *this* person relative to the other.
     const mine = REL_DEFS[REL_DEFS[c.role].inverse].label;
-    parts.push(`${mine} of ${firstName(c.person.name)}`);
+    parts.push(c.person.id === "me" ? `Your ${mine.toLowerCase()}` : `${mine} of ${firstName(c.person.name)}`);
   }
   if (conns.length > max) parts.push(`+${conns.length - max}`);
   return parts.join(" · ");

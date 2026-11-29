@@ -5,6 +5,7 @@ import { useNavigate } from "react-router";
 import { useChat } from "../ai/chat";
 import { useConnectionIndex, useData, useSearchIndex } from "../data/store";
 import { describeConnections } from "../lib/relationships";
+import { householdRelation } from "../lib/self";
 import { search } from "../lib/search";
 import type { Person } from "../lib/types";
 import { cx } from "../lib/util";
@@ -123,7 +124,7 @@ export function CommandPalette() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{it.person.name}</span>
                       <span className="block truncate text-xs text-zinc-500">
-                        {it.reason ?? ([it.person.relationToMe, it.person.occupation].filter(Boolean).join(" · ") || describeConnections(conns.get(it.person.id)))}
+                        {it.reason ?? ([householdRelation(it.person.id, useData.getState(), conns).text, it.person.occupation].filter(Boolean).join(" · ") || describeConnections(conns.get(it.person.id)))}
                       </span>
                     </span>
                   </>

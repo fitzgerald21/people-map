@@ -7,8 +7,13 @@ export interface Fact {
 export interface Person {
   id: string;
   name: string;
+  /** The app's user. Exactly one person (id "me") has this. */
+  isSelf?: boolean;
   nickname?: string;
-  /** How this person relates to the user, e.g. "Sister", "Coworker", "College friend" */
+  /**
+   * Legacy free-text relation to the user ("Sister"). New data links people to the
+   * self person with a real relationship instead; kept only when it couldn't be converted.
+   */
   relationToMe?: string;
   occupation?: string;
   company?: string;
@@ -59,6 +64,8 @@ export interface Relationship {
   type: RelType;
   /** Context, e.g. "from yoga", "college roommates", "cousin" */
   label?: string;
+  /** When it started (YYYY, YYYY-MM or YYYY-MM-DD). For spouses: the wedding date → anniversaries. */
+  since?: string;
   createdAt: number;
 }
 

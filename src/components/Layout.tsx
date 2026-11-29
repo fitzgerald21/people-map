@@ -15,7 +15,7 @@ const NAV = [
   { to: "/people", label: "People", icon: Users },
   { to: "/map", label: "Map", icon: Network },
   { to: "/assistant", label: "Assistant", icon: Sparkles },
-  { to: "/timeline", label: "Timeline", icon: CalendarDays },
+  { to: "/upcoming", label: "Upcoming", icon: CalendarDays },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
@@ -72,7 +72,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Mobile header */}
-        <header className="pt-safe flex items-center gap-2 border-b border-zinc-200 bg-white/80 px-3 py-2 backdrop-blur md:hidden dark:border-zinc-800 dark:bg-zinc-950/80">
+        <header className="pt-safe-header flex items-center gap-2 border-b border-zinc-200 bg-white/80 px-3 pb-2 backdrop-blur md:hidden dark:border-zinc-800 dark:bg-zinc-950/80">
           <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" className="size-7 rounded-lg" />
           <span className="flex-1 font-semibold tracking-tight">People Map</span>
           <button className="icon-btn" onClick={() => setPalette(true)} aria-label="Search">

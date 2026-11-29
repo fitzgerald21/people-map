@@ -2,7 +2,14 @@ import { applyOps } from "../lib/ops";
 import { emptyDataset, type Dataset, type Op } from "../lib/types";
 import type { Backend } from "./backend";
 
-export const LOCAL_KEY = "pm:data:v1";
+export const LOCAL_KEY = "pm:data:v2";
+
+// v2 (household + groups) starts from a clean slate, as requested; drop the old map once.
+try {
+  localStorage.removeItem("pm:data:v1");
+} catch {
+  /* storage unavailable */
+}
 
 export function readLocalData(): Dataset {
   try {
@@ -27,6 +34,7 @@ export function hasLocalData() {
 /** Stores everything in localStorage. Instant, offline, single device. */
 export class LocalBackend implements Backend {
   kind = "local" as const;
+  readonly synced = true;
   private data: Dataset = readLocalData();
   private listeners = new Set<(d: Dataset) => void>();
   private saveTimer: ReturnType<typeof setTimeout> | undefined;

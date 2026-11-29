@@ -18,9 +18,9 @@ export function Avatar({ person, size = "md", className }: { person: Pick<Person
         SIZES[size],
         className,
       )}
-      style={{ backgroundColor: colorFor(person.id) }}
+      style={{ backgroundColor: person.id === "me" ? "#4f46e5" : colorFor(person.id) }}
     >
-      {initials(person.name)}
+      {person.id === "me" ? <span className="text-[0.8em]">You</span> : initials(person.name)}
     </span>
   );
 }

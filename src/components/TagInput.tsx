@@ -50,7 +50,7 @@ export function TagInput({ value, onChange }: { value: string[]; onChange: (tags
         ))}
         <input
           className="min-w-[8rem] flex-1 bg-transparent py-0.5 outline-none"
-          placeholder={value.length ? "" : "Yoga, Work, Family…"}
+          placeholder={value.length ? "" : "Residency, Yoga, Work…"}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

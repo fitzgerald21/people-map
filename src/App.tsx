@@ -95,7 +95,8 @@ export default function App() {
             <Route path="/people" element={<PeoplePage />} />
             <Route path="/people/:id" element={<PeoplePage />} />
             <Route path="/map" element={<MapPage />} />
-            <Route path="/timeline" element={<TimelinePage />} />
+            <Route path="/upcoming" element={<TimelinePage />} />
+            <Route path="/timeline" element={<Navigate to="/upcoming" replace />} />
             <Route path="/assistant" element={<AssistantPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/people" replace />} />

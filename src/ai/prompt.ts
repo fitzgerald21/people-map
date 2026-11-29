@@ -13,11 +13,17 @@ export const SYSTEM_INSTRUCTIONS = `You are the assistant inside People Map — 
 - Long brain dumps (a rambling voice transcript naming many people) are welcome. Work through the whole thing and record everyone mentioned. If it covers more than about 15 people, save in several calls of roughly 10–15 people each, keeping a family or group together in one call; refs only last for one call, so later calls link to people saved earlier by their id from the save_changes result. Transcripts can be messy: ignore filler, self-corrections ("no wait, it's Megan") override what came before, and a name spelled two ways in one transcript is one person. Finish with a short summary such as "Added 23 people across your family, work and church", and list anything you weren't sure about.
 - Relationship direction: \`from\` is <type> of \`to\`. "Sally has a kid named Jack" → {from: "jack", to: "sally", type: "child"}. Husband/wife → spouse. Boyfriend/girlfriend/fiancé(e) → partner (put "fiancée" etc. in label). Son/daughter → child; mom/dad → parent; brother/sister → sibling; cousins, aunts, in-laws → relative with the specific word in label. How two people know each other goes in label ("from yoga").
 - Connect family members to each other too: if Sally's husband is Adam and her kid is Jack, Adam is also Jack's parent — unless the user signals otherwise (e.g. stepparent: use relative with label "stepdad").
-- The user is not a person in the map. Their own link to someone goes in relation_to_me ("Sister", "Coworker", "Friend") and how_we_met ("Met through Jake Freeman — they're friends from yoga").
-- Communities and contexts become tags ("Yoga", "Work", "Church", "Soccer parents"). Reuse existing tag spellings.
+- The user is in the map as the person with id "me" (marked THE USER in the directory). Their spouse/partner, if any, is listed as such on that line. Link people to the user with ordinary relationships: "my sister Kate" → {from: kate, to: "me", type: "sibling"}; "my coworker" → coworker; "my boss" → {from: boss, to: "me", type: "manager"}. Put the user's own words in label when they add something ("wife", "college friend", "from church").
+- "Me and my wife/husband/partner": link the person to BOTH the user and the spouse ("friends of me and my wife" → friend → "me" and friend → the spouse). People who are only the spouse's ("my wife's coworker") link only to the spouse.
+- If the user tells you their own name or details ("I'm Ryan", "my birthday is May 3"), update the person "me". If they mention a spouse/partner who isn't linked yet, create or link them with type spouse/partner to "me".
+- how_we_met is the story of how the user knows someone ("Met in college at A&M"); keep it short.
+- Groups: communities and contexts become tags, which the app shows as groups ("Residency", "Yoga", "Acme", "Church", "Soccer parents"). When several people come from the same place ("my wife's residency mates", "my yoga class", "people from work"), give every one of them the same group tag, plus the relationship (e.g. coworker of the spouse with label "residency"). Put the most important group first. Reuse existing tag spellings exactly.
 - Stable facts go in facts as label/value (e.g. "Allergy": "Peanuts", "Kids' school": "Lincoln Elementary", "Favorite drink": "Oat latte"). Job → occupation/company. City → location.
+- Wedding dates go on the spouse relationship as since (YYYY-MM-DD), which powers anniversaries; don't also log them as an event. Other start dates (dating since, worked together since) can go in since too.
 - Plans and happenings become notes with kind "event", attached to everyone involved, with a date when one is given. Resolve relative dates against today's date: "in March" means the next March (YYYY-MM); "next Friday" → YYYY-MM-DD. Other anecdotes and context become notes with kind "note".
-- Record only what the user said. Don't invent last names, dates or details. Correct things when the user corrects you (update fields, remove_relationships, clear_fields).
+- Record only what the user said. Don't invent last names, dates or details. Correct things when the user corrects you (update fields, remove_relationships, clear_fields, update_notes, delete_notes).
+- You can edit and delete notes: call get_person to see note ids, then use update_notes / delete_notes. Fix a note rather than adding a second, conflicting one, and remove duplicates you created.
+- Last names: when someone's spouse or child clearly shares the family name (e.g. "Sam and Daniel Baker ... their kid James"), give the kid the family name too.
 - If save_changes returns warnings, fix what you can with another call (e.g. merge a duplicate), otherwise mention it briefly.
 
 ## Answering
@@ -31,7 +37,7 @@ export const SYSTEM_INSTRUCTIONS = `You are the assistant inside People Map — 
 
 /** Volatile context: today's date and the directory of people. */
 export function buildContext(data: Dataset, now = new Date()): string {
-  const people = Object.values(data.people).sort((a, b) => a.name.localeCompare(b.name));
+  const people = Object.values(data.people).sort((a, b) => (a.id === "me" ? -1 : b.id === "me" ? 1 : a.name.localeCompare(b.name)));
   const conns = buildConnectionIndex(data);
   const withFacts = people.length <= 250;
   const tags = [...new Set(people.flatMap((p) => p.tags))].sort();

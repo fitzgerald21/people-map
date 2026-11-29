@@ -61,30 +61,37 @@ export function newNote(personIds: string[], body: string, fields: Partial<Note>
   };
 }
 
-/** Returns the op to create a relationship, or null if an equivalent one exists. */
+/**
+ * Returns the op to create a relationship, or to update the label/since of an
+ * equivalent existing one; null if nothing would change.
+ */
 export function relationshipOp(
   data: Dataset,
   a: string,
   b: string,
   type: RelType,
   label?: string,
+  since?: string,
 ): Op | null {
   if (a === b) return null;
   const c = canonicalize(a, b, type);
   const existing = Object.values(data.relationships).find((r) => sameRelationship(r, c));
   if (existing) {
-    if (label && label !== existing.label) {
-      return { type: "put", collection: "relationships", doc: { ...existing, label } };
-    }
-    return null;
+    const next = { ...existing };
+    if (label && label !== existing.label) next.label = label;
+    if (since && since !== existing.since) next.since = since;
+    if (next.label === existing.label && next.since === existing.since) return null;
+    return { type: "put", collection: "relationships", doc: next };
   }
   const rel: Relationship = { id: newId("r_"), ...c, createdAt: Date.now() };
   if (label) rel.label = label;
+  if (since) rel.since = since;
   return { type: "put", collection: "relationships", doc: rel };
 }
 
 /** Delete a person and everything that only makes sense with them. */
 export function deletePersonOps(data: Dataset, personId: string): Op[] {
+  if (personId === "me") return []; // the user can't be deleted
   const ops: Op[] = [{ type: "del", collection: "people", id: personId }];
   for (const r of Object.values(data.relationships)) {
     if (r.a === personId || r.b === personId) ops.push({ type: "del", collection: "relationships", id: r.id });
@@ -100,6 +107,8 @@ export function deletePersonOps(data: Dataset, personId: string): Op[] {
 
 /** Merge `fromId` into `intoId`: combine fields, move connections and notes, delete the duplicate. */
 export function mergePeopleOps(data: Dataset, intoId: string, fromId: string): Op[] {
+  // The user (id "me") always survives a merge.
+  if (fromId === "me") [intoId, fromId] = [fromId, intoId];
   const into = data.people[intoId];
   const from = data.people[fromId];
   if (!into || !from || intoId === fromId) return [];
@@ -123,7 +132,7 @@ export function mergePeopleOps(data: Dataset, intoId: string, fromId: string): O
     const a = r.a === fromId ? intoId : r.a;
     const b = r.b === fromId ? intoId : r.b;
     working = applyOps(working, [{ type: "del", collection: "relationships", id: r.id }]);
-    const op = relationshipOp(working, a, b, r.type, r.label);
+    const op = relationshipOp(working, a, b, r.type, r.label, r.since);
     if (op) {
       ops.push(op);
       working = applyOps(working, [op]);

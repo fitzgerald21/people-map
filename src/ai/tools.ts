@@ -7,6 +7,7 @@ import { applyOps, deletePersonOps, mergePeopleOps, newNote, newPerson, relation
 import { REL_DEFS, REL_TYPES, buildConnectionIndex, isRelType, sameRelationship } from "../lib/relationships";
 import { buildSearchIndex, search } from "../lib/search";
 import type { Dataset, Fact, Op, Person, RelType } from "../lib/types";
+import { SELF_ID, displayName } from "../lib/self";
 import { clean, newId, uniq } from "../lib/util";
 
 export interface ToolDef {
@@ -18,15 +19,11 @@ export interface ToolDef {
 const PERSON_FIELDS = {
   name: { type: "string", description: "Full name if known, otherwise first name." },
   nickname: { type: "string" },
-  relation_to_me: {
-    type: "string",
-    description: "How this person relates to the USER, e.g. 'Sister', 'Coworker', 'College friend', 'Neighbor'.",
-  },
   occupation: { type: "string", description: "Job title or what they do, e.g. 'Nurse', 'Software engineer'." },
   company: { type: "string" },
   location: { type: "string", description: "City / area they live in." },
   birthday: { type: "string", description: "YYYY-MM-DD, or --MM-DD if the year is unknown." },
-  how_we_met: { type: "string", description: "How the user knows/met them." },
+  how_we_met: { type: "string", description: "The story of how the user knows/met them." },
   email: { type: "string" },
   phone: { type: "string" },
   about: { type: "string", description: "Short summary of who they are. Replaces the existing summary." },
@@ -59,7 +56,7 @@ export const TOOLS: ToolDef[] = [
     description:
       "Create/update people, connect them, and log notes/events — all in one atomic call. " +
       "New people get a short `ref` handle (e.g. 'sally') that relationships and notes in the same call can use. " +
-      "Existing people are referenced by their id from the directory.",
+      "Existing people are referenced by their id from the directory. The user is the person with id \"me\".",
     input_schema: {
       type: "object",
       properties: {
@@ -88,8 +85,10 @@ export const TOOLS: ToolDef[] = [
               type: { type: "string", enum: REL_TYPES },
               label: {
                 type: "string",
-                description: "Optional context, e.g. 'from yoga', 'college roommates', 'cousin', 'fiancé'.",
+                description:
+                  "Optional context, e.g. 'from yoga', 'college roommates', 'cousin'. For links to the user, how the user would say it: 'wife', 'college friend', 'from work'.",
               },
+              since: { type: "string", description: "When it began: YYYY, YYYY-MM or YYYY-MM-DD. For spouse: the wedding date." },
             },
             required: ["from", "to", "type"],
           },
@@ -121,6 +120,22 @@ export const TOOLS: ToolDef[] = [
             required: ["people", "body"],
           },
         },
+        update_notes: {
+          type: "array",
+          description: "Edit existing notes/events by id (from get_person). Only include what changes.",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              body: { type: "string" },
+              kind: { type: "string", enum: ["note", "event"] },
+              date: { type: "string", description: "YYYY, YYYY-MM or YYYY-MM-DD; empty string clears it." },
+              people: { type: "array", items: { type: "string" }, description: "Replaces who it's attached to (ids or refs)." },
+            },
+            required: ["id"],
+          },
+        },
+        delete_notes: { type: "array", items: { type: "string" }, description: "Ids of notes/events to delete (duplicates, wrong info)." },
         merge_people: {
           type: "array",
           description: "Merge duplicates: `remove` is folded into `keep` (connections and notes move over).",
@@ -163,9 +178,11 @@ export const TOOLS: ToolDef[] = [
 export type Change =
   | { kind: "created"; personId: string; name: string }
   | { kind: "updated"; personId: string; name: string; fields: string[] }
-  | { kind: "connected"; aId: string; bId: string; aName: string; bName: string; type: RelType }
+  | { kind: "connected"; aId: string; bId: string; aName: string; bName: string; type: RelType; since?: string }
   | { kind: "disconnected"; aName: string; bName: string }
   | { kind: "noted"; noteId: string; personIds: string[]; body: string; date?: string; noteKind: "note" | "event" }
+  | { kind: "noteUpdated"; noteId: string; body: string; date?: string }
+  | { kind: "noteDeleted"; body: string }
   | { kind: "merged"; personId: string; name: string; removedName: string }
   | { kind: "deleted"; name: string };
 
@@ -188,7 +205,6 @@ const asStrArr = (x: unknown): string[] =>
 const FIELD_MAP: Record<string, keyof Person> = {
   name: "name",
   nickname: "nickname",
-  relation_to_me: "relationToMe",
   occupation: "occupation",
   company: "company",
   location: "location",
@@ -200,7 +216,6 @@ const FIELD_MAP: Record<string, keyof Person> = {
 };
 
 const FIELD_LABELS: Partial<Record<keyof Person, string>> = {
-  relationToMe: "relation to you",
   howWeMet: "how you met",
 };
 
@@ -247,6 +262,7 @@ export function saveChanges(data: Dataset, input: Obj, _now = new Date()): ToolO
     if (byRef) return byRef;
     if (working.people[k]) return k;
     const lower = k.toLowerCase();
+    if (["me", "user", "you", "myself", "the user"].includes(lower) && working.people[SELF_ID]) return SELF_ID;
     const exact = Object.values(working.people).filter((p) => p.name.toLowerCase() === lower);
     if (exact.length === 1) return exact[0]!.id;
     return undefined;
@@ -353,8 +369,9 @@ export function saveChanges(data: Dataset, input: Obj, _now = new Date()): ToolO
   // 2) Merges and deletes
   for (const raw of asArr(input.merge_people)) {
     const m = asObj(raw);
-    const keep = resolve(m.keep);
-    const remove = resolve(m.remove);
+    let keep = resolve(m.keep);
+    let remove = resolve(m.remove);
+    if (remove === SELF_ID) [keep, remove] = [remove, keep]; // the user always survives
     if (!keep || !remove || keep === remove) {
       warnings.push(`Couldn't merge ${String(m.remove)} into ${String(m.keep)}.`);
       continue;
@@ -368,6 +385,10 @@ export function saveChanges(data: Dataset, input: Obj, _now = new Date()): ToolO
     const id = resolve(raw);
     if (!id) {
       warnings.push(`No person "${raw}" to delete.`);
+      continue;
+    }
+    if (id === SELF_ID) {
+      warnings.push("The user can't be deleted.");
       continue;
     }
     const name = working.people[id]!.name;
@@ -390,7 +411,12 @@ export function saveChanges(data: Dataset, input: Obj, _now = new Date()): ToolO
       warnings.push(`Unknown relationship type "${String(r.type)}".`);
       continue;
     }
-    const op = relationshipOp(working, a, b, type, clean(r.label));
+    let since = clean(r.since);
+    if (since && !isPartialDate(since)) {
+      warnings.push(`Ignored invalid since "${since}" (use YYYY, YYYY-MM or YYYY-MM-DD).`);
+      since = undefined;
+    }
+    const op = relationshipOp(working, a, b, type, clean(r.label), since);
     if (!op) continue;
     emit(op);
     relsAdded++;
@@ -398,9 +424,10 @@ export function saveChanges(data: Dataset, input: Obj, _now = new Date()): ToolO
       kind: "connected",
       aId: a,
       bId: b,
-      aName: working.people[a]!.name,
-      bName: working.people[b]!.name,
+      aName: displayName(working.people[a]!),
+      bName: displayName(working.people[b]!),
       type,
+      ...(since ? { since } : {}),
     });
   }
   for (const raw of asArr(input.remove_relationships)) {
@@ -416,7 +443,7 @@ export function saveChanges(data: Dataset, input: Obj, _now = new Date()): ToolO
     );
     for (const m of matches) emit({ type: "del", collection: "relationships", id: m.id });
     if (matches.length)
-      changes.push({ kind: "disconnected", aName: working.people[a]!.name, bName: working.people[b]!.name });
+      changes.push({ kind: "disconnected", aName: displayName(working.people[a]!), bName: displayName(working.people[b]!) });
   }
 
   // 4) Notes
@@ -442,6 +469,47 @@ export function saveChanges(data: Dataset, input: Obj, _now = new Date()): ToolO
     changes.push({ kind: "noted", noteId: note.id, personIds: ids, body, date, noteKind: kind });
   }
 
+  // 5) Edit / delete existing notes
+  let notesChanged = 0;
+  for (const raw of asArr(input.update_notes)) {
+    const u = asObj(raw);
+    const id = clean(u.id);
+    const note = id ? working.notes[id] : undefined;
+    if (!note) {
+      warnings.push(`No note with id "${String(u.id)}" — call get_person to see note ids.`);
+      continue;
+    }
+    const next = { ...note };
+    const body = clean(u.body);
+    if (body) next.body = body;
+    if (u.kind === "event" || u.kind === "note") next.kind = u.kind;
+    if (typeof u.date === "string") {
+      const d = u.date.trim();
+      if (!d) delete next.date;
+      else if (isPartialDate(d)) next.date = d;
+      else warnings.push(`Ignored invalid date "${d}".`);
+    }
+    if (Array.isArray(u.people)) {
+      const ids = uniq(asArr(u.people).map(resolve).filter((x): x is string => !!x));
+      if (ids.length) next.personIds = ids;
+    }
+    if (JSON.stringify(next) === JSON.stringify(note)) continue;
+    next.updatedAt = Date.now();
+    emit({ type: "put", collection: "notes", doc: next });
+    notesChanged++;
+    changes.push({ kind: "noteUpdated", noteId: next.id, body: next.body, date: next.date });
+  }
+  for (const id of asStrArr(input.delete_notes)) {
+    const note = working.notes[id];
+    if (!note) {
+      warnings.push(`No note with id "${id}" to delete.`);
+      continue;
+    }
+    emit({ type: "del", collection: "notes", id });
+    notesChanged++;
+    changes.push({ kind: "noteDeleted", body: note.body });
+  }
+
   return {
     result: {
       ok: true,
@@ -449,6 +517,7 @@ export function saveChanges(data: Dataset, input: Obj, _now = new Date()): ToolO
       updated,
       relationships_added: relsAdded,
       notes_added: notesAdded,
+      ...(notesChanged ? { notes_changed: notesChanged } : {}),
       ...(warnings.length ? { warnings } : {}),
     },
     ops,
@@ -480,8 +549,9 @@ function getPeople(data: Dataset, input: Obj) {
       return {
         id: p.id,
         name: p.name,
+        ...(p.id === SELF_ID ? { is_user: true } : {}),
         nickname: p.nickname,
-        relation_to_me: p.relationToMe,
+        ...(p.relationToMe ? { relation_to_me: p.relationToMe } : {}),
         occupation: p.occupation,
         company: p.company,
         location: p.location,
@@ -495,19 +565,21 @@ function getPeople(data: Dataset, input: Obj) {
         connections: (conns.get(id) ?? []).map((c) => ({
           role: REL_DEFS[c.role].label,
           id: c.person.id,
-          name: c.person.name,
+          name: displayName(c.person),
           ...(c.rel.label ? { context: c.rel.label } : {}),
+          ...(c.rel.since ? { since: c.rel.since } : {}),
         })),
         notes: notes
           .filter((n) => n.personIds.includes(id))
           .sort((a, b) => b.createdAt - a.createdAt)
           .slice(0, 30)
           .map((n) => ({
+            id: n.id,
             kind: n.kind,
             body: n.body,
             ...(n.date ? { date: n.date } : {}),
             logged: new Date(n.createdAt).toISOString().slice(0, 10),
-            with: n.personIds.filter((x) => x !== id).map((x) => data.people[x]?.name ?? x),
+            with: n.personIds.filter((x) => x !== id).map((x) => (data.people[x] ? displayName(data.people[x]!) : x)),
           })),
       };
     }),
@@ -522,6 +594,7 @@ export function personLine(
   opts: { facts?: boolean } = {},
 ): string {
   const parts: string[] = [];
+  if (p.id === SELF_ID) parts.push("THE USER");
   if (p.nickname) parts.push(`aka ${p.nickname}`);
   if (p.relationToMe) parts.push(`your ${p.relationToMe.toLowerCase()}`);
   const job = [p.occupation, p.company && `@ ${p.company}`].filter(Boolean).join(" ");
@@ -534,7 +607,12 @@ export function personLine(
     parts.push(
       c
         .slice(0, 8)
-        .map((x) => `${REL_DEFS[x.role].label}: ${x.person.name} [${x.person.id}]`)
+        .map(
+          (x) =>
+            `${REL_DEFS[x.role].label}: ${x.person.id === SELF_ID ? "the user" : x.person.name} [${x.person.id}]` +
+            (x.rel.label ? ` (${x.rel.label})` : "") +
+            (x.rel.since ? ` since ${x.rel.since}` : ""),
+        )
         .join("; ") + (c.length > 8 ? `; +${c.length - 8} more` : ""),
     );
   }
@@ -557,11 +635,19 @@ export function describeChange(c: Change): string {
     case "updated":
       return `Updated ${c.name} (${c.fields.join(", ")})`;
     case "connected":
-      return `${c.aName} → ${REL_DEFS[c.type].label.toLowerCase()} of ${c.bName}`;
+      return (
+        (c.bName === "You"
+          ? `${c.aName} → your ${REL_DEFS[c.type].label.toLowerCase()}`
+          : `${c.aName} → ${REL_DEFS[c.type].label.toLowerCase()} of ${c.bName}`) + (c.since ? ` (since ${formatPartialDate(c.since)})` : "")
+      );
     case "disconnected":
       return `Disconnected ${c.aName} and ${c.bName}`;
     case "noted":
       return `${c.noteKind === "event" ? "Event" : "Note"}: ${c.body}${c.date ? ` (${formatPartialDate(c.date)})` : ""}`;
+    case "noteUpdated":
+      return `Edited note: ${c.body}${c.date ? ` (${formatPartialDate(c.date)})` : ""}`;
+    case "noteDeleted":
+      return `Deleted note: ${c.body}`;
     case "merged":
       return `Merged ${c.removedName} into ${c.name}`;
     case "deleted":

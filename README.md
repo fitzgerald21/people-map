@@ -8,10 +8,12 @@ A personal "people map" — remember everyone in your life: names, kids, spouses
 
 ## Features
 
-- **People list + rich profiles**: relation to you, job, location, birthday (with age and countdown), how you met, contact info, custom facts ("Allergy: shellfish"), tags, connections grouped as Family / Friends / Work, and a timeline of notes and events.
-- **Mind map**: interactive graph of everyone and how they're connected, colored by tag and relationship type. Focus on one person (direct or 2 hops), filter by tag, search, and optionally put **You** at the center.
-- **Timeline**: upcoming events, birthdays in the next 60 days, recent notes.
-- **AI assistant** (Anthropic, OpenRouter or DeepInfra): logs people/relationships/notes from natural language and answers questions ("What's Adam's son's name?"). Every AI change is listed and undoable.
+- **You're in the map**: you (and your spouse or partner) sit at the center. People link to you, to your partner, or to both ("friends of you & your wife"), so every list and the map can say how you know someone.
+- **People list**: grouped by family ("The Bakers · Friends of you & Jordan"), by group (Residency, Yoga, Work…) or A–Z, with context on every row ("Your sister · Married to Marco", "Child of Sam & Daniel · 1 yr").
+- **Rich profiles**: job, location, birthday (with age and countdown), how you met, contact info, custom facts ("Allergy: shellfish"), groups, connections with wedding dates, and a timeline of notes and events.
+- **Map**: your household in the middle, every other family drawn as a small family tree (couples side by side, kids underneath), placed by how they connect to you: shared friends below, your people on one side, your partner's on the other. Switch to **Groups** to organize everyone by group instead. Tap anyone to highlight their connections.
+- **Upcoming**: birthdays (with the age they're turning), anniversaries, and planned events, grouped by today / this week / this month / later, plus a nudge for close people with no birthday saved.
+- **AI assistant** (Anthropic, OpenRouter or DeepInfra): logs people/relationships/notes/groups from natural language, edits or removes notes, and answers questions ("What's Adam's son's name?"). Every AI change is listed and undoable.
 - **Voice**: tap the mic anywhere, talk, done. Recordings can run up to 20 minutes, so you can brain-dump everyone you know in one go and the assistant records them in batches. Transcribed by Whisper (`whisper-large-v3-turbo`) on Groq, primed with the names already in your map so they're spelled right.
 - **Instant search**: `⌘K` / `Ctrl+K` / `/` finds anyone by name, nickname, job, tag, fact, note, or by a related person's name ("Jack" also finds his mom).
 - **Fast and offline-first**: data is held in memory and written optimistically. Local mode uses `localStorage`; Firebase mode uses Firestore's persistent offline cache. Installable as a PWA.

@@ -1,0 +1,218 @@
+import { describe, expect, it } from "vitest";
+import { saveChanges } from "../ai/tools";
+import { buildFamilyLayout, NODE_W } from "./familyLayout";
+import { applyOps, newNote, newPerson, relationshipOp } from "./ops";
+import { buildConnectionIndex } from "./relationships";
+import { SELF_ID, householdRelation, migrationOps, relationFromText } from "./self";
+import { emptyDataset, type Dataset, type Person, type RelType } from "./types";
+
+function world() {
+  let d: Dataset = applyOps(emptyDataset(), migrationOps(emptyDataset()));
+  const people: Record<string, Person> = {};
+  const P = (key: string, name: string) => {
+    const p = newPerson(name);
+    people[key] = p;
+    d = applyOps(d, [{ type: "put", collection: "people", doc: p }]);
+    return p.id;
+  };
+  const R = (a: string, b: string, t: RelType, label?: string) => {
+    const op = relationshipOp(d, a, b, t, label);
+    if (op) d = applyOps(d, [op]);
+  };
+  return { get d() { return d; }, set d(v) { d = v; }, P, R, people };
+}
+
+function ourMap() {
+  const w = world();
+  const jordan = w.P("jordan", "Jordan Riley");
+  w.R(jordan, SELF_ID, "spouse", "wife");
+  const sam = w.P("sam", "Sam Baker");
+  const daniel = w.P("daniel", "Daniel Baker");
+  const james = w.P("james", "James Baker");
+  w.R(sam, daniel, "spouse");
+  w.R(james, sam, "child");
+  w.R(james, daniel, "child");
+  for (const x of [sam, daniel]) {
+    w.R(x, SELF_ID, "friend");
+    w.R(x, jordan, "friend");
+  }
+  // Our parents
+  const mom = w.P("mom", "Karen Riley");
+  const dad = w.P("dad", "Tom Riley");
+  w.R(mom, dad, "spouse");
+  w.R(mom, SELF_ID, "parent");
+  w.R(dad, SELF_ID, "parent");
+  const lmom = w.P("lmom", "Ann Smith");
+  w.R(lmom, jordan, "parent");
+  const sis = w.P("sis", "Megan Riley");
+  w.R(sis, SELF_ID, "sibling");
+  w.R(sis, mom, "child");
+  // Jordan's coworkers
+  for (const n of ["Ava Lee", "Ben Cho", "Cara Diaz"]) w.R(w.P(n, n), jordan, "coworker");
+  // My friend Jake + his wife Emma, Jake's friend Sally (via Jake only)
+  const jake = w.P("jake", "Jake Freeman");
+  const emma = w.P("emma", "Emma Freeman");
+  w.R(jake, emma, "spouse");
+  w.R(jake, SELF_ID, "friend", "from college");
+  const sally = w.P("sally", "Sally Park");
+  const adam = w.P("adam", "Adam Park");
+  w.R(sally, adam, "spouse");
+  w.R(sally, jake, "friend", "from yoga");
+  w.P("loner", "Pat Nobody");
+  return w;
+}
+
+describe("family layout", () => {
+  it("groups families, puts the household in the middle and classifies circles", () => {
+    const w = ourMap();
+    const L = buildFamilyLayout(w.d, buildConnectionIndex(w.d));
+    const byTitle = Object.fromEntries(L.groups.map((g) => [g.title, g]));
+    expect(byTitle["Your family"]!.circle).toBe("household");
+    expect(byTitle["Your family"]!.memberIds).toEqual(expect.arrayContaining([SELF_ID, w.people.jordan!.id, w.people.mom!.id, w.people.lmom!.id, w.people.sis!.id]));
+    expect(byTitle["The Bakers"]!.circle).toBe("shared");
+    expect(byTitle["The Bakers"]!.subtitle).toBe("Friends of you & Jordan");
+    expect(byTitle["The Freemans"]!.circle).toBe("mine");
+    expect(byTitle["The Parks"]!.circle).toBe("connected");
+    expect(byTitle["Jordan's coworkers"]!.memberIds).toHaveLength(3);
+    expect(byTitle["Not connected yet"]!.memberIds).toEqual([w.people.loner!.id]);
+    // household roughly centered
+    const hh = byTitle["Your family"]!;
+    expect(Math.abs(hh.x + hh.w / 2)).toBeLessThan(2);
+  });
+
+  it("never overlaps cards or people", () => {
+    const w = ourMap();
+    // add a bunch of extra families to stress the packer
+    for (let i = 0; i < 25; i++) {
+      const a = w.P(`a${i}`, `A${i} Family${i}`);
+      const b = w.P(`b${i}`, `B${i} Family${i}`);
+      w.R(a, b, "spouse");
+      for (let k = 0; k < (i % 4); k++) w.R(w.P(`k${i}${k}`, `K${k} Family${i}`), a, "child");
+      if (i % 3 === 0) w.R(a, SELF_ID, "friend");
+      else if (i % 3 === 1) w.R(b, w.people.jordan!.id, "coworker");
+    }
+    const L = buildFamilyLayout(w.d, buildConnectionIndex(w.d));
+    for (const g of L.groups)
+      for (const h of L.groups) {
+        if (g === h) continue;
+        const sep = g.x + g.w <= h.x || h.x + h.w <= g.x || g.y + g.h <= h.y || h.y + h.h <= g.y;
+        expect(sep, `${g.title} overlaps ${h.title}`).toBe(true);
+      }
+    const nodes = [...L.nodes.values()];
+    expect(nodes).toHaveLength(Object.keys(w.d.people).length);
+    for (const a of nodes)
+      for (const b of nodes) {
+        if (a === b) continue;
+        expect(Math.abs(a.x - b.x) >= NODE_W - 1 || Math.abs(a.y - b.y) > 1, `${a.id} on ${b.id}`).toBe(true);
+      }
+  });
+
+  it("draws parents above children, with couples side by side", () => {
+    const w = ourMap();
+    const L = buildFamilyLayout(w.d, buildConnectionIndex(w.d));
+    const n = (k: string) => L.nodes.get(k === "me" ? SELF_ID : w.people[k]!.id)!;
+    expect(n("mom").y).toBeLessThan(n("me").y);
+    expect(n("me").y).toBe(n("jordan").y);
+    expect(Math.abs(n("me").x - n("jordan").x)).toBe(NODE_W);
+    expect(n("james").y).toBeGreaterThan(n("sam").y);
+    // James sits between his parents
+    const mid = (n("sam").x + n("daniel").x) / 2;
+    expect(Math.abs(n("james").x - mid)).toBeLessThan(NODE_W);
+    expect(L.edges.some((e) => e.kind === "couple")).toBe(true);
+    expect(L.edges.some((e) => e.kind === "children" && e.children.includes(w.people.james!.id))).toBe(true);
+  });
+});
+
+describe("groups", () => {
+  it("gathers people who share a group, in both modes", () => {
+    const w = ourMap();
+    const tag = (k: string, t: string) => {
+      const p = w.d.people[w.people[k]!.id]!;
+      w.d = applyOps(w.d, [{ type: "put", collection: "people", doc: { ...p, tags: [...p.tags, t] } }]);
+    };
+    ["Ava Lee", "Ben Cho", "Cara Diaz"].forEach((k) => tag(k, "Residency"));
+    tag("jake", "Yoga");
+    tag("sally", "Yoga");
+    const conns = buildConnectionIndex(w.d);
+    const fam = buildFamilyLayout(w.d, conns);
+    const res = fam.groups.find((g) => g.title === "Residency")!;
+    expect(res.memberIds).toHaveLength(3);
+    expect(res.subtitle).toBe("Jordan's coworkers");
+    // Families stay families in family mode
+    expect(fam.groups.some((g) => g.title === "The Freemans")).toBe(true);
+
+    const grp = buildFamilyLayout(w.d, conns, { mode: "groups" });
+    const yoga = grp.groups.find((g) => g.title === "Yoga")!;
+    expect(yoga.memberIds.sort()).toEqual([w.people.jake!.id, w.people.sally!.id].sort());
+    expect(grp.groups.find((g) => g.circle === "household")!.memberIds).toContain(SELF_ID);
+    expect(grp.nodes.size).toBe(Object.keys(w.d.people).length);
+  });
+});
+
+describe("self + household", () => {
+  it("creates the user and converts legacy relationToMe text", () => {
+    let d = emptyDataset();
+    const kate = newPerson("Kate", { relationToMe: "Sister" });
+    const boss = newPerson("Dan", { relationToMe: "Boss" });
+    const odd = newPerson("Zed", { relationToMe: "Guy from the gym" });
+    d = applyOps(d, [kate, boss, odd].map((doc) => ({ type: "put" as const, collection: "people" as const, doc })));
+    d = applyOps(d, migrationOps(d));
+    expect(d.people[SELF_ID]?.isSelf).toBe(true);
+    const conns = buildConnectionIndex(d);
+    expect(householdRelation(kate.id, d, conns).text).toBe("Your sister");
+    expect(householdRelation(boss.id, d, conns).text).toBe("Your boss");
+    expect(d.people[kate.id]!.relationToMe).toBeUndefined();
+    expect(d.people[odd.id]!.relationToMe).toBe("Guy from the gym");
+    expect(migrationOps(d)).toEqual([]); // idempotent
+  });
+
+  it("maps relation words", () => {
+    expect(relationFromText("Wife")).toEqual({ type: "spouse", label: "wife" });
+    expect(relationFromText("college friend")).toEqual({ type: "friend", label: "college friend" });
+    expect(relationFromText("Mother-in-law")?.type).toBe("relative");
+    expect(relationFromText("Coworker")).toEqual({ type: "coworker" });
+  });
+
+  it("describes shared and partner-side people", () => {
+    const w = ourMap();
+    const conns = buildConnectionIndex(w.d);
+    expect(householdRelation(w.people.sam!.id, w.d, conns).text).toBe("Friend of you & Jordan");
+    expect(householdRelation(w.people.jordan!.id, w.d, conns).text).toBe("Your wife");
+    expect(householdRelation(w.people["Ava Lee"]!.id, w.d, conns).text).toBe("Jordan's coworker");
+    expect(householdRelation(w.people.jake!.id, w.d, conns).text).toBe("Your friend · from college");
+    expect(householdRelation(w.people.james!.id, w.d, conns).side).toBe("other");
+  });
+
+  it("moves a wedding date from an event note onto the couple", () => {
+    const w = ourMap();
+    const { sam, daniel } = w.people;
+    w.d = applyOps(w.d, [{ type: "put", collection: "notes", doc: newNote([sam!.id, daniel!.id], "Sam and Daniel got married on June 11, 2022.", { kind: "event", date: "2022-06-11" }) }]);
+    w.d = applyOps(w.d, migrationOps(w.d));
+    const rel = Object.values(w.d.relationships).find((r) => r.type === "spouse" && [r.a, r.b].includes(sam!.id));
+    expect(rel?.since).toBe("2022-06-11");
+  });
+
+  it("lets the assistant link to the user and edit notes", () => {
+    const w = ourMap();
+    const sam = w.people.sam!;
+    const n = newNote([sam.id], "Sam and Daniel got married in 2022.", { kind: "event", date: "2022" });
+    w.d = applyOps(w.d, [{ type: "put", collection: "notes", doc: n }]);
+    const out = saveChanges(w.d, {
+      people: [{ ref: "kim", name: "Kim Ray" }],
+      relationships: [
+        { from: "kim", to: "me", type: "friend", label: "from church" },
+        { from: sam.id, to: w.people.daniel!.id, type: "spouse", since: "2022-06-11" },
+      ],
+      update_notes: [{ id: n.id, body: "Sam and Daniel got married.", date: "2022-06-11" }],
+      delete_notes: [],
+      delete_people: ["me"],
+    });
+    const d = applyOps(w.d, out.ops);
+    expect(d.people[SELF_ID]).toBeDefined();
+    expect(d.notes[n.id]!.date).toBe("2022-06-11");
+    const kim = Object.values(d.people).find((p) => p.name === "Kim Ray")!;
+    expect(householdRelation(kim.id, d, buildConnectionIndex(d)).text).toBe("Your friend · from church");
+    expect(Object.values(d.relationships).find((r) => r.type === "spouse" && r.a !== SELF_ID && r.b !== SELF_ID && [r.a, r.b].includes(sam.id))?.since).toBe("2022-06-11");
+    expect((out.result as { warnings?: string[] }).warnings).toContain("The user can't be deleted.");
+  });
+});

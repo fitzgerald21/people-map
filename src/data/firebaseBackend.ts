@@ -20,6 +20,7 @@ const BATCH_LIMIT = 450;
  */
 export class FirebaseBackend implements Backend {
   kind = "firebase" as const;
+  synced = false;
   private db: Firestore | undefined;
   private data: Dataset = { people: {}, relationships: {}, notes: {} };
   onWriteError?: (err: Error) => void;
@@ -35,6 +36,7 @@ export class FirebaseBackend implements Backend {
     let unsubs: Unsubscribe[] = [];
     let cancelled = false;
     const loaded = new Set<CollectionName>();
+    const fromServer = new Set<CollectionName>();
     let scheduled = false;
     const emit = () => {
       if (loaded.size < COLLECTIONS.length || scheduled) return;
@@ -50,9 +52,18 @@ export class FirebaseBackend implements Backend {
       unsubs = COLLECTIONS.map((name) =>
         onSnapshot(
           collection(db, "users", this.uid, name),
+          { includeMetadataChanges: true },
           (snap) => {
+            const wasSynced = this.synced;
+            if (!snap.metadata.fromCache) fromServer.add(name);
+            this.synced = fromServer.size === COLLECTIONS.length;
+            const changes = snap.docChanges();
+            if (!changes.length && loaded.has(name)) {
+              if (this.synced !== wasSynced) emit();
+              return;
+            }
             const next = { ...this.data[name] } as Record<string, unknown>;
-            for (const change of snap.docChanges()) {
+            for (const change of changes) {
               if (change.type === "removed") delete next[change.doc.id];
               else next[change.doc.id] = { ...change.doc.data(), id: change.doc.id };
             }

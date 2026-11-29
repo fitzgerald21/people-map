@@ -32,9 +32,21 @@
 
 @layer base {
   html, body, #root { height: 100%; }
+  html { overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
   body {
     @apply bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
     -webkit-tap-highlight-color: transparent;
+    /* Installed web app: the app scrolls inside its panes, never the page itself
+       (otherwise iOS can leave the page shifted under the status bar). */
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: manipulation; /* no double-tap zoom */
+  }
+  /* iOS zooms into any field with text smaller than 16px when it's focused. */
+  @media (max-width: 767px) {
+    input, textarea, select { font-size: 16px !important; }
   }
   ::selection { @apply bg-brand-200 dark:bg-brand-700; }
   :focus-visible { @apply outline-2 outline-offset-2 outline-brand-500; }
@@ -70,3 +82,4 @@
 .scrollbar-thin { scrollbar-width: thin; }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 .pt-safe { padding-top: env(safe-area-inset-top); }
+.pt-safe-header { padding-top: max(0.5rem, calc(env(safe-area-inset-top) + 0.25rem)); }
