@@ -12,7 +12,7 @@ A personal "people map" — remember everyone in your life: names, kids, spouses
 - **Mind map**: interactive graph of everyone and how they're connected, colored by tag and relationship type. Focus on one person (direct or 2 hops), filter by tag, search, and optionally put **You** at the center.
 - **Timeline**: upcoming events, birthdays in the next 60 days, recent notes.
 - **AI assistant** (Anthropic, OpenRouter or DeepInfra): logs people/relationships/notes from natural language and answers questions ("What's Adam's son's name?"). Every AI change is listed and undoable.
-- **Voice**: tap the mic anywhere, talk, done. Transcribed by Whisper (`whisper-large-v3-turbo`) on Groq, primed with the names already in your map so they're spelled right.
+- **Voice**: tap the mic anywhere, talk, done. Recordings can run up to 20 minutes, so you can brain-dump everyone you know in one go and the assistant records them in batches. Transcribed by Whisper (`whisper-large-v3-turbo`) on Groq, primed with the names already in your map so they're spelled right.
 - **Instant search**: `⌘K` / `Ctrl+K` / `/` finds anyone by name, nickname, job, tag, fact, note, or by a related person's name ("Jack" also finds his mom).
 - **Fast and offline-first**: data is held in memory and written optimistically. Local mode uses `localStorage`; Firebase mode uses Firestore's persistent offline cache. Installable as a PWA.
 - **Firebase-ready**: Google or email sign-in, per-user Firestore data with security rules, and a Cloud Function that keeps your AI keys server-side.
@@ -27,7 +27,7 @@ npm run dev
 
 Open http://localhost:5173, then **Settings**:
 
-1. **AI assistant**: pick a provider and paste your API key (Anthropic, OpenRouter or DeepInfra). Default model is `claude-opus-5-5` at "Fast" effort.
+1. **AI assistant**: pick a provider and paste your API key (Anthropic, OpenRouter or DeepInfra). Default model is Claude Haiku 5.5 (`claude-haiku-5-5`) at "Thorough" (high) effort. It's fast and cheap, and you can switch to Sonnet, Opus or Fable in Settings.
 2. **Voice**: paste your Groq API key.
 
 In local mode, keys are stored only in your browser and sent straight to the provider, and your data lives in `localStorage`. "Try sample data" on the People page loads a demo network.

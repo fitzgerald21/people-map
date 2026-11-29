@@ -38,7 +38,7 @@ interface ChatState {
   undo(messageId: string): void;
 }
 
-const MAX_STEPS = 8;
+const MAX_STEPS = 24;
 let session: ProviderSession | undefined;
 let controller: AbortController | undefined;
 /** Context for the model about things that happened outside the chat (e.g. undo). */

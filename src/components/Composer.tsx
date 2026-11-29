@@ -57,7 +57,18 @@ export function Composer({ autoFocus, compact, onSent }: { autoFocus?: boolean; 
       }
     } catch (err) {
       rec.setState("idle");
-      toast((err as Error).message, { tone: "error" });
+      // Keep the recording so a long ramble isn't lost to a network blip.
+      toast(`${(err as Error).message} Your recording was kept.`, {
+        tone: "error",
+        duration: 60_000,
+        action: {
+          label: "Retry",
+          run: () => {
+            rec.setState("processing");
+            void handleAudio(blob);
+          },
+        },
+      });
     }
   };
 

@@ -77,7 +77,7 @@ class AnthropicSession implements ProviderSession {
 
   constructor(private s: AISettings) {
     this.key = sessionKey(s);
-    this.model = s.models.anthropic || "claude-opus-5-5";
+    this.model = s.models.anthropic || "claude-haiku-5-5";
   }
 
   private async client() {
@@ -129,7 +129,7 @@ class AnthropicSession implements ProviderSession {
       const stream = client.beta.messages.stream(
         {
           model: this.model,
-          max_tokens: 32000,
+          max_tokens: 64000,
           system: [
             { type: "text", text: instructions, cache_control: { type: "ephemeral" } },
             { type: "text", text: context },
@@ -242,7 +242,7 @@ class OpenAICompatSession implements ProviderSession {
         body: JSON.stringify({
           model,
           stream: true,
-          max_tokens: 8192,
+          max_tokens: 16384,
           tool_choice: "auto",
           messages: [{ role: "system", content: `${instructions}\n\n${context}` }, ...this.messages],
           tools: TOOLS.map((t) => ({

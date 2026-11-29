@@ -13,15 +13,15 @@ export const PROVIDERS: Record<Provider, { label: string; keyUrl: string; keyHin
 };
 
 export const ANTHROPIC_MODELS = [
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5 (recommended)" },
-  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (faster, cheaper)" },
-  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (fastest, cheapest)" },
-  { id: "claude-fable-5-2", label: "Claude Fable 5.2 (most capable)" },
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (recommended: fast, very cheap)" },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (smarter)" },
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5 (smartest Opus)" },
+  { id: "claude-fable-5-2", label: "Claude Fable 5.2 (most capable, priciest)" },
 ];
 
 export const DEFAULT_MODELS: Record<Provider, string> = {
-  anthropic: "claude-opus-5-5",
-  openrouter: "anthropic/claude-opus-5.5",
+  anthropic: "claude-haiku-5-5",
+  openrouter: "anthropic/claude-haiku-5.5",
   deepinfra: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
 };
 
@@ -49,7 +49,7 @@ export const useAISettings = create<AISettings>()(
       keySource: proxyAvailable ? "proxy" : "device",
       keys: {},
       models: { ...DEFAULT_MODELS },
-      effort: "low",
+      effort: "high",
       voiceAutoSend: true,
       voiceLanguage: "",
       set: (patch) => set(patch),
@@ -58,7 +58,18 @@ export const useAISettings = create<AISettings>()(
     }),
     {
       name: "pm:ai-settings",
-      version: 1,
+      version: 2,
+      // v1 defaulted to Opus at low effort; move anyone still on those defaults to Haiku at high.
+      migrate: (persisted, version) => {
+        const s = (persisted ?? {}) as Partial<AISettings>;
+        if (version < 2) {
+          const models = { ...DEFAULT_MODELS, ...s.models };
+          if (models.anthropic === "claude-opus-5-5") models.anthropic = DEFAULT_MODELS.anthropic;
+          if (models.openrouter === "anthropic/claude-opus-5.5") models.openrouter = DEFAULT_MODELS.openrouter;
+          return { ...s, models, effort: !s.effort || s.effort === "low" ? "high" : s.effort } as AISettings;
+        }
+        return s as AISettings;
+      },
       partialize: (s) => ({
         provider: s.provider,
         keySource: s.keySource,

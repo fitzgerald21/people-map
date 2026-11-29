@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export type RecorderState = "idle" | "recording" | "processing";
 
-const MAX_MS = 5 * 60_000;
+/** Long enough for a proper brain dump; at 32 kbps 20 min is ~5 MB, well under Groq's upload limit. */
+export const MAX_MS = 20 * 60_000;
 
 function pickMime() {
   const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
@@ -45,7 +46,7 @@ export function useRecorder(opts: { onAutoStop?: (blob: Blob | null) => void } =
     });
     stream.current = s;
     const mime = pickMime();
-    const r = new MediaRecorder(s, mime ? { mimeType: mime } : undefined);
+    const r = new MediaRecorder(s, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 32_000 });
     chunks.current = [];
     r.ondataavailable = (e) => e.data.size && chunks.current.push(e.data);
     r.onstop = () => {
