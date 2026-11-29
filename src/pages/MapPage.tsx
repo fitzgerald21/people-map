@@ -105,29 +105,22 @@ export default function MapPage() {
     [visible, conns],
   );
   const hiddenCount = (id: string) => hiddenOf(id).size;
-  // "+N" badges to show someone's people, and "−" to fold them back up. Couples share one
-  // badge for the people they have in common (their kids).
+  // "+N" badges to show someone's people, and "−" to fold them back up. A couple gets a
+  // single badge for everyone hidden behind either of them.
   const badges = useMemo(() => {
     if (!visible) return [];
     const out: Array<{ key: string; ids: string[]; label: string; x: number; y: number }> = [];
     const handled = new Set<string>();
     for (const e of layout.edges) {
       if (e.kind !== "couple" || !people[e.a] || !people[e.b]) continue;
-      const ha = hiddenOf(e.a);
-      const hb = hiddenOf(e.b);
-      const shared = [...ha].filter((x) => hb.has(x)).length;
+      // One badge per couple: everyone hidden behind either of them (kids, siblings...).
+      const hidden = new Set([...hiddenOf(e.a), ...hiddenOf(e.b)]);
       const open = expanded.has(e.a) || expanded.has(e.b);
-      if (!shared && !open) continue;
+      if (!hidden.size && !open) continue;
       const na = layout.nodes.get(e.a)!;
       const nb = layout.nodes.get(e.b)!;
-      out.push({ key: `${e.a}|${e.b}`, ids: [e.a, e.b], label: shared ? `+${shared}` : "−", x: (na.x + nb.x) / 2, y: (na.y + nb.y) / 2 });
-      if (!shared) handled.add(e.a).add(e.b);
-      else {
-        // their own (not shared) people still get a personal badge
-        if (ha.size > shared) out.push({ key: e.a, ids: [e.a], label: `+${ha.size - shared}`, x: na.x + NODE_R, y: na.y + NODE_R - 6 });
-        if (hb.size > shared) out.push({ key: e.b, ids: [e.b], label: `+${hb.size - shared}`, x: nb.x + NODE_R, y: nb.y + NODE_R - 6 });
-        handled.add(e.a).add(e.b);
-      }
+      out.push({ key: `${e.a}|${e.b}`, ids: [e.a, e.b], label: hidden.size ? `+${hidden.size}` : "−", x: (na.x + nb.x) / 2, y: (na.y + nb.y) / 2 });
+      handled.add(e.a).add(e.b);
     }
     for (const n of layout.nodes.values()) {
       if (n.ghostOf || !people[n.id] || handled.has(n.id)) continue;
