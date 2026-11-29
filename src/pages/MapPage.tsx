@@ -37,7 +37,7 @@ interface View {
   k: number;
 }
 
-const MIN_K = 0.15;
+const MIN_K = 0.06;
 const MAX_K = 2.5;
 const clampK = (k: number) => Math.min(MAX_K, Math.max(MIN_K, k));
 
@@ -105,25 +105,38 @@ export default function MapPage() {
     [visible, conns],
   );
   const hiddenCount = (id: string) => hiddenOf(id).size;
-  // Couples share one badge for the people they have in common (their kids).
-  const { coupleBadges, ownHidden } = useMemo(() => {
-    const coupleBadges: Array<{ a: string; b: string; count: number; x: number; y: number }> = [];
-    const ownHidden = new Map<string, number>();
-    for (const id of layout.nodes.keys()) if (people[id]) ownHidden.set(id, hiddenOf(id).size);
+  // "+N" badges to show someone's people, and "−" to fold them back up. Couples share one
+  // badge for the people they have in common (their kids).
+  const badges = useMemo(() => {
+    if (!visible) return [];
+    const out: Array<{ key: string; ids: string[]; label: string; x: number; y: number }> = [];
+    const handled = new Set<string>();
     for (const e of layout.edges) {
       if (e.kind !== "couple" || !people[e.a] || !people[e.b]) continue;
       const ha = hiddenOf(e.a);
       const hb = hiddenOf(e.b);
-      const shared = [...ha].filter((x) => hb.has(x));
-      if (!shared.length) continue;
+      const shared = [...ha].filter((x) => hb.has(x)).length;
+      const open = expanded.has(e.a) || expanded.has(e.b);
+      if (!shared && !open) continue;
       const na = layout.nodes.get(e.a)!;
       const nb = layout.nodes.get(e.b)!;
-      coupleBadges.push({ a: e.a, b: e.b, count: shared.length, x: (na.x + nb.x) / 2, y: (na.y + nb.y) / 2 });
-      ownHidden.set(e.a, ha.size - shared.length);
-      ownHidden.set(e.b, hb.size - shared.length);
+      out.push({ key: `${e.a}|${e.b}`, ids: [e.a, e.b], label: shared ? `+${shared}` : "−", x: (na.x + nb.x) / 2, y: (na.y + nb.y) / 2 });
+      if (!shared) handled.add(e.a).add(e.b);
+      else {
+        // their own (not shared) people still get a personal badge
+        if (ha.size > shared) out.push({ key: e.a, ids: [e.a], label: `+${ha.size - shared}`, x: na.x + NODE_R, y: na.y + NODE_R - 6 });
+        if (hb.size > shared) out.push({ key: e.b, ids: [e.b], label: `+${hb.size - shared}`, x: nb.x + NODE_R, y: nb.y + NODE_R - 6 });
+        handled.add(e.a).add(e.b);
+      }
     }
-    return { coupleBadges, ownHidden };
-  }, [layout, people, hiddenOf]);
+    for (const n of layout.nodes.values()) {
+      if (n.ghostOf || !people[n.id] || handled.has(n.id)) continue;
+      const own = hiddenOf(n.id).size;
+      if (own) out.push({ key: n.id, ids: [n.id], label: `+${own}`, x: n.x + NODE_R, y: n.y + NODE_R - 6 });
+      else if (expanded.has(n.id)) out.push({ key: n.id, ids: [n.id], label: "−", x: n.x + NODE_R, y: n.y + NODE_R - 6 });
+    }
+    return out;
+  }, [visible, layout, people, hiddenOf, expanded]);
 
   // Short relation under each name on the map ("Dad", "Coworker & friend", "Jordan's friend").
   const labels = useMemo(() => {
@@ -381,7 +394,6 @@ export default function MapPage() {
                   x={n.x}
                   y={n.y}
                   sub={labels.get(n.id)}
-                  more={ownHidden.get(n.id) ?? 0}
                   selected={selected === n.id}
                   dim={!!related && !related.has(n.id)}
                   onSelect={() => {
@@ -394,20 +406,20 @@ export default function MapPage() {
                 />
               );
             })}
-            {coupleBadges.map((c) => (
+            {badges.map((b) => (
               <g
-                key={`${c.a}|${c.b}`}
-                transform={`translate(${c.x},${c.y})`}
+                key={b.key}
+                transform={`translate(${b.x},${b.y})`}
                 className="cursor-pointer"
                 role="button"
-                aria-label={`Show ${people[c.a]?.name} and ${people[c.b]?.name}'s people`}
+                aria-label={b.label === "−" ? "Hide their people" : `Show ${b.ids.map((id) => people[id]?.name).join(" and ")}'s people`}
                 onClick={() => {
                   if (gesture.current.moved) return;
-                  recenter.current = c.a;
+                  const on = b.ids.some((id) => expanded.has(id));
+                  if (!on) recenter.current = b.ids[0]!;
                   setExpanded((cur) => {
                     const next = new Set(cur);
-                    const on = next.has(c.a) || next.has(c.b);
-                    for (const id of [c.a, c.b]) {
+                    for (const id of b.ids) {
                       if (on) next.delete(id);
                       else next.add(id);
                     }
@@ -415,9 +427,11 @@ export default function MapPage() {
                   });
                 }}
               >
+                {/* bigger invisible target for fingers */}
+                <circle r={16} fill="transparent" />
                 <rect x={-14} y={-9} width={28} height={18} rx={9} className="fill-zinc-700 stroke-white dark:fill-zinc-200 dark:stroke-zinc-900" strokeWidth={2} />
-                <text y={4} textAnchor="middle" className="pointer-events-none fill-white text-[10.5px] font-semibold dark:fill-zinc-900">
-                  +{c.count}
+                <text y={4} textAnchor="middle" className="pointer-events-none fill-white text-[11px] font-semibold dark:fill-zinc-900">
+                  {b.label}
                 </text>
               </g>
             ))}
@@ -650,7 +664,6 @@ const PersonNode = memo(function PersonNode({
   x,
   y,
   sub,
-  more,
   selected,
   dim,
   onSelect,
@@ -659,7 +672,6 @@ const PersonNode = memo(function PersonNode({
   x: number;
   y: number;
   sub?: string;
-  more: number;
   selected: boolean;
   dim: boolean;
   onSelect: () => void;
@@ -680,14 +692,6 @@ const PersonNode = memo(function PersonNode({
         <text textAnchor="middle" y={NODE_R + 33} className="pointer-events-none fill-zinc-500 text-[11px] dark:fill-zinc-400">
           {sub.length > 20 ? `${sub.slice(0, 19)}…` : sub}
         </text>
-      )}
-      {more > 0 && (
-        <g transform={`translate(${NODE_R - 2},${NODE_R - 6})`} className="pointer-events-none">
-          <rect x={-4} y={-9} width={more > 9 ? 26 : 22} height={17} rx={8.5} className="fill-zinc-700 stroke-white dark:fill-zinc-200 dark:stroke-zinc-900" strokeWidth={2} />
-          <text x={more > 9 ? 9 : 7} y={3.5} textAnchor="middle" className="fill-white text-[10px] font-semibold dark:fill-zinc-900">
-            +{more}
-          </text>
-        </g>
       )}
       {p.favorite && (
         <text x={NODE_R - 4} y={-NODE_R + 8} className="pointer-events-none text-[13px]">

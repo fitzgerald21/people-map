@@ -290,6 +290,35 @@ describe("kinship", () => {
     expect(householdRelation(zoe, w.d, buildConnectionIndex(w.d)).text).toBe("Your stepsister");
   });
 
+  it("keeps a spouse's family in one card even if a sibling isn't linked to the parents", () => {
+    const w = ourMap();
+    const jordan = w.people.jordan!.id;
+    const jdad = w.P("jdad", "Randy Bowers");
+    w.R(jdad, w.people.lmom!.id, "spouse");
+    w.R(jordan, jdad, "child");
+    const bro = w.P("bro", "Seth Bowers");
+    w.R(bro, jordan, "sibling"); // only linked to her, not to her parents
+    const bwife = w.P("bwife", "Hannah Bowers");
+    w.R(bro, bwife, "spouse");
+    const L = buildFamilyLayout(w.d, buildConnectionIndex(w.d));
+    const hers = L.groups.filter((g) => g.subtitle === "Jordan's family");
+    expect(hers).toHaveLength(1);
+    expect(hers[0]!.memberIds).toEqual(expect.arrayContaining([jdad, w.people.lmom!.id, bro, bwife]));
+    // "The Bowers", not "The Bowerses"
+    const lm = w.d.people[w.people.lmom!.id]!;
+    w.d = applyOps(w.d, [{ type: "put", collection: "people", doc: { ...lm, name: "Julie Bowers" } }]);
+    expect(buildFamilyLayout(w.d, buildConnectionIndex(w.d)).groups.some((g) => g.title === "The Bowers")).toBe(true);
+  });
+
+  it("close view keeps a shown family together in its category", () => {
+    const w = ourMap();
+    const L = buildFamilyLayout(w.d, buildConnectionIndex(w.d), { mode: "close" });
+    const friends = L.groups.find((g) => g.memberIds.includes(w.people.sam!.id))!;
+    // Sam & Daniel's son sits with them, not in a separate "Through Daniel" card
+    expect(friends.memberIds).toContain(w.people.james!.id);
+    expect(friends.blocks.some((b) => b.tree && b.ids.includes(w.people.james!.id))).toBe(true);
+  });
+
   it("splits a big family into households, siblings in birth order", () => {
     const w = ourMap();
     const sis = w.d.people[w.people.sis!.id]!;

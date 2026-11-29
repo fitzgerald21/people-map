@@ -150,8 +150,17 @@ export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]
       const up = new Map<string, string>(rest.map((id) => [id, id]));
       const f = (x: string): string => (up.get(x) === x ? x : f(up.get(x)!));
       for (const r of treeRels) if (up.has(r.a) && up.has(r.b)) up.set(f(r.a), f(r.b));
+      const raw = new Map<string, string[]>();
+      for (const id of rest) raw.set(f(id), [...(raw.get(f(id)) ?? []), id]);
+      // Pieces hanging off the same person are one family (e.g. a brother recorded only as
+      // "sibling of Lauren", not as her parents' son).
+      const touchKey = (piece: string[]) =>
+        [...home].filter((h) => treeRels.some((r) => (r.a === h && piece.includes(r.b)) || (r.b === h && piece.includes(r.a)))).sort().join("|");
       const pieces = new Map<string, string[]>();
-      for (const id of rest) pieces.set(f(id), [...(pieces.get(f(id)) ?? []), id]);
+      for (const piece of raw.values()) {
+        const k = touchKey(piece) || piece[0]!;
+        pieces.set(k, [...(pieces.get(k) ?? []), ...piece]);
+      }
       let i = 0;
       for (const piece of pieces.values()) {
         const touches = [...home].filter((h) => treeRels.some((r) => (r.a === h && piece.includes(r.b)) || (r.b === h && piece.includes(r.a))));
@@ -252,6 +261,21 @@ export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]
     }
     if (flat) {
       const direct = pr.ids.filter((id) => linkTo(id, SELF_ID).length || linkTo(id, partner?.id).length);
+      const keyOf = (id: string): [string, string | undefined] => {
+        const tag = primaryTag(id, 2);
+        if (tag) return [`tag:${tag.toLowerCase()}`, tag];
+        const side = personSide(id);
+        return [`${side.circle}:${side.group}`, undefined];
+      };
+      // A shown family (e.g. Sam & Daniel and their son) stays together in its category.
+      const keys = [...new Set(direct.map((id) => keyOf(id)[0]))];
+      if (pr.ids.length > 1 && direct.length && keys.length === 1) {
+        const [k, tag] = keyOf(direct[0]!);
+        const b = bucket(k, tag);
+        b.families.push(pr);
+        b.votes.push(...direct.map(personSide));
+        continue;
+      }
       for (const id of direct) {
         const tag = primaryTag(id, 2);
         if (tag) toBucket(id, `tag:${tag.toLowerCase()}`, tag);
@@ -326,10 +350,11 @@ export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]
       const text = circleText(pr.circle, pr.group, partner, linked.length > 1);
       return pr.ids.length === 1 ? text : `${names} · ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
     }
-    // Connected through someone else: name them.
-    for (const id of pr.ids) {
-      const via = (conns.get(id) ?? []).find((c) => !pr.ids.includes(c.person.id));
-      if (via) return `Through ${via.person.id === SELF_ID ? "you" : firstName(via.person.name)}`;
+    // Connected through someone else: name them ("Through Sam & Daniel").
+    const via = [...new Set(pr.ids.flatMap((id) => (conns.get(id) ?? []).filter((c) => !pr.ids.includes(c.person.id)).map((c) => c.person.id)))];
+    if (via.length) {
+      const names = via.map((v) => (v === SELF_ID ? "you" : firstName(data.people[v]!.name)));
+      return `Through ${names.length <= 2 ? names.join(" & ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`}`;
     }
     return circleText(pr.circle, pr.group, partner, pr.ids.length > 1);
   }
@@ -499,7 +524,9 @@ function surname(p: Person): string | undefined {
 }
 
 function pluralSurname(s: string) {
-  return /(s|x|z|ch|sh)$/i.test(s) ? `${s}es` : `${s}s`;
+  // "The Bowers", "The Joneses" reads oddly to most people; "The Walshes" doesn't.
+  if (/(s|x|z)$/i.test(s)) return s;
+  return /(ch|sh)$/i.test(s) ? `${s}es` : `${s}s`;
 }
 
 function familyTitle(ids: string[], data: Dataset, partner: Person | undefined, household: boolean): string {
