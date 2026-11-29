@@ -15,6 +15,8 @@ const TERMS: Record<string, [string, string, string]> = {
   parent: ["parent", "mom", "dad"],
   child: ["child", "daughter", "son"],
   sibling: ["sibling", "sister", "brother"],
+  halfSibling: ["half-sibling", "half-sister", "half-brother"],
+  stepSibling: ["stepsibling", "stepsister", "stepbrother"],
   grandparent: ["grandparent", "grandma", "grandpa"],
   grandchild: ["grandchild", "granddaughter", "grandson"],
   greatGrandparent: ["great-grandparent", "great-grandma", "great-grandpa"],
@@ -55,6 +57,7 @@ const PATHS: Array<[string, string]> = [
   ["BSC", "niblings"],
   ["PPC", "auntUncle"],
   ["PBS", "auntUncle"],
+  ["PSC", "stepSibling"],
   ["PBC", "cousin"],
   ["PPCC", "cousin"],
   ["PPCS", "auntUncle"],
@@ -110,8 +113,19 @@ export function kinshipMap(data: Pick<Dataset, "people" | "relationships">): Map
     }
   };
   if (data.people[SELF_ID]) walk(SELF_ID, "", new Set([SELF_ID]));
+  // Half-siblings: exactly one parent in common, and both of you have two parents recorded.
+  const parentsOf = (id: string) => new Set((adj.get(id) ?? []).filter(([, s]) => s === "P").map(([n]) => n));
+  const mine = parentsOf(SELF_ID);
   const value = new Map<string, Kin>();
-  for (const [id, b] of best) value.set(id, { key: b.term, word: kinWord(b.term, data.people[id]?.gender) });
+  for (const [id, b] of best) {
+    let key = b.term;
+    if (key === "sibling") {
+      const theirs = parentsOf(id);
+      const shared = [...theirs].filter((x) => mine.has(x)).length;
+      if (shared === 1 && theirs.size >= 2 && mine.size >= 2) key = "halfSibling";
+    }
+    value.set(id, { key, word: kinWord(key, data.people[id]?.gender) });
+  }
   cache = { people: data.people, rels: data.relationships, value };
   return value;
 }

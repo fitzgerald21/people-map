@@ -6,7 +6,7 @@ import { useUI } from "../components/uiStore";
 import { useConnectionIndex, useData, useFamilyLayout, useSearchIndex } from "../data/store";
 import { buildFamilyLayout } from "../lib/familyLayout";
 import { buildConnectionIndex } from "../lib/relationships";
-import { NODE_R, type Circle, type FamilyLayout, type Group, type TreeEdge } from "../lib/familyLayout";
+import { NODE_R, NODE_W, type Circle, type FamilyLayout, type Group, type TreeEdge } from "../lib/familyLayout";
 import { REL_DEFS, type RelGroup } from "../lib/relationships";
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -588,7 +588,8 @@ const TreeEdges = memo(function TreeEdges({ edges, layout, dimTo }: { edges: Tre
           const sx = ps.reduce((s, p) => s + p.x, 0) / ps.length;
           const adjacentCouple = ps.length === 2 && Math.abs(ps[0]!.y - ps[1]!.y) < 1;
           const sy = adjacentCouple ? py : py + NODE_R;
-          const busY = Math.min(...cs.map((c) => c.y)) - NODE_R - 22;
+          // Kids of parents who aren't together get their own, slightly higher bar.
+          const busY = Math.min(...cs.map((c) => c.y)) - NODE_R - (e.apart ? 36 : 22);
           const xs = [sx, ...cs.map((c) => c.x)];
           const d = [
             `M${sx},${sy} V${busY}`,
@@ -596,6 +597,14 @@ const TreeEdges = memo(function TreeEdges({ edges, layout, dimTo }: { edges: Tre
             ...cs.map((c) => `M${c.x},${busY} V${c.y - NODE_R}`),
           ].join(" ");
           return <path key={i} d={d} opacity={live([...e.parents, ...e.children]) ? 1 : 0.3} />;
+        }
+        if (e.kind === "coparent") {
+          // An ex: a light dashed line, only when they sit side by side.
+          const a = pos(e.a);
+          const b = pos(e.b);
+          if (!a || !b || Math.abs(a.y - b.y) > 1 || Math.abs(Math.abs(a.x - b.x) - NODE_W) > 1) return null;
+          const [l, r] = a.x < b.x ? [a, b] : [b, a];
+          return <line key={i} x1={l.x + NODE_R} y1={l.y} x2={r.x - NODE_R} y2={r.y} strokeDasharray="4 6" opacity={live([e.a, e.b]) ? 0.9 : 0.3} />;
         }
         const ns = e.ids.map(pos).filter(Boolean);
         const sameRow = ns.every((n) => Math.abs(n.y - ns[0]!.y) < 1);

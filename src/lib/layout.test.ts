@@ -243,6 +243,53 @@ describe("kinship", () => {
     expect(t(cousin)).toBe("Your cousin");
   });
 
+  it("handles exes, half-siblings and step-siblings", () => {
+    const w = ourMap();
+    const gender = (id: string, g: "female" | "male") => {
+      w.d = applyOps(w.d, [{ type: "put", collection: "people", doc: { ...w.d.people[id]!, gender: g } }]);
+    };
+    const dad = w.people.dad!.id;
+    const sis = w.people.sis!.id;
+    // Mom and dad are your parents; your sister has a daughter with an ex
+    w.R(SELF_ID, w.people.mom!.id, "child");
+    w.R(SELF_ID, dad, "child");
+    w.R(sis, dad, "child");
+    const ex = w.P("ex", "Tom Ray");
+    const kid = w.P("kid", "Ava Ray");
+    w.R(kid, sis, "child");
+    w.R(kid, ex, "child");
+    w.R(ex, sis, "ex");
+    gender(kid, "female");
+    // Dad has a son with Jill; Jill also has a daughter from someone else
+    const jill = w.P("jill", "Jill Moe");
+    const half = w.P("half", "Mike Riley");
+    w.R(half, dad, "child");
+    w.R(half, jill, "child");
+    gender(half, "male");
+    const zoe = w.P("zoe", "Zoe Moe");
+    w.R(zoe, jill, "child");
+    const conns = buildConnectionIndex(w.d);
+    const t = (id: string) => householdRelation(id, w.d, conns).text;
+    expect(t(kid)).toBe("Your niece");
+    expect(t(half)).toBe("Your half-brother");
+    expect(t(w.people.sis!.id)).toBe("Your sibling"); // same two parents: not "half"
+    expect(t(ex)).toMatch(/^Ava's /);
+    const L = buildFamilyLayout(w.d, conns);
+    const fam = L.groups.find((g) => g.memberIds.includes(dad))!;
+    // The exes sit inside the family tree, right beside the person they had a child with
+    expect(fam.memberIds).toEqual(expect.arrayContaining([ex, jill, half, kid]));
+    expect(fam.memberIds).not.toContain(zoe);
+    const n = (id: string) => L.nodes.get(id)!;
+    expect(n(ex).y).toBe(n(sis).y);
+    expect(Math.abs(n(ex).x - n(sis).x)).toBe(NODE_W);
+    expect(Math.abs(n(jill).x - n(dad).x)).toBeLessThanOrEqual(2 * NODE_W);
+    expect(L.edges.some((e) => e.kind === "coparent" && [e.a, e.b].includes(ex))).toBe(true);
+    // Step-sibling: dad marries Jill, so her daughter is your stepsister
+    w.R(dad, jill, "spouse");
+    gender(zoe, "female");
+    expect(householdRelation(zoe, w.d, buildConnectionIndex(w.d)).text).toBe("Your stepsister");
+  });
+
   it("splits a big family into households, siblings in birth order", () => {
     const w = ourMap();
     const sis = w.d.people[w.people.sis!.id]!;

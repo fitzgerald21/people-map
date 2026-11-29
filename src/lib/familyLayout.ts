@@ -52,7 +52,9 @@ export interface NodePos {
 
 export type TreeEdge =
   | { kind: "couple"; a: string; b: string; type: RelType }
-  | { kind: "children"; parents: string[]; children: string[] }
+  /** Had a child together but aren't a couple (an ex): a dashed line. */
+  | { kind: "coparent"; a: string; b: string }
+  | { kind: "children"; parents: string[]; children: string[]; /** parents aren't a couple */ apart?: boolean }
   | { kind: "siblings"; ids: string[] };
 
 export interface GroupLink {
@@ -608,15 +610,36 @@ export function treeLayout(ids: string[], rels: Relationship[], rootHint: string
     }
   }
 
-  // Units per row, in BFS order.
+  // Co-parents: two people with a child together who aren't a couple (exes).
+  const coParentPairs: Array<[string, string]> = [];
+  for (const id of ids) {
+    const ps = parentsOf.get(id) ?? [];
+    if (ps.length !== 2) continue;
+    const [p1, p2] = ps as [string, string];
+    if (coupled.get(p1) === p2) continue;
+    if (!coParentPairs.some(([a, b]) => (a === p1 && b === p2) || (a === p2 && b === p1))) coParentPairs.push([p1, p2]);
+  }
+  const coParentOf = (id: string) => coParentPairs.flatMap(([a, b]) => (a === id ? [b] : b === id ? [a] : []));
+
+  // Units per row, in BFS order. A single ex sits right beside the person they had a kid with.
   const rowUnits: Unit[][] = Array.from({ length: rows }, () => []);
   const seen = new Set<string>();
-  for (const id of order) {
-    if (seen.has(id)) continue;
-    const mate = coupled.get(id);
-    const members = mate ? [id, mate] : [id];
-    members.forEach((m) => seen.add(m));
-    rowUnits[gen.get(id)!]!.push({ members });
+  const floating = new Set(ids.filter((id) => !coupled.has(id) && coParentOf(id).some((o) => gen.get(o) === gen.get(id))));
+  for (const pass of [0, 1]) {
+    for (const id of order) {
+      if (seen.has(id) || (pass === 0 && floating.has(id))) continue;
+      const mate = coupled.get(id);
+      const members = mate ? [id, mate] : [id];
+      for (const m of [...members]) {
+        for (const ex of coParentOf(m)) {
+          if (seen.has(ex) || members.includes(ex) || !floating.has(ex) || gen.get(ex) !== gen.get(m)) continue;
+          if (members.length > 1 && members[members.length - 1] === m) members.push(ex);
+          else members.unshift(ex);
+        }
+      }
+      members.forEach((m) => seen.add(m));
+      rowUnits[gen.get(id)!]!.push({ members });
+    }
   }
 
   const x = new Map<string, number>();
@@ -644,7 +667,7 @@ export function treeLayout(ids: string[], rels: Relationship[], rootHint: string
     const placed: Array<{ u: Unit; left: number; d: number }> = [];
     for (const k of keyed) {
       // Order a couple so each partner sits on their own family's side.
-      if (k.u.members.length === 2) {
+      if (k.u.members.length === 2 && coupled.get(k.u.members[0]!) === k.u.members[1]) {
         const side = (m: string) => avg((parentsOf.get(m) ?? []).map((p) => x.get(p)).filter((v): v is number => v !== undefined));
         const [m0, m1] = k.u.members as [string, string];
         const s0 = side(m0);
@@ -686,6 +709,7 @@ export function treeLayout(ids: string[], rels: Relationship[], rootHint: string
 
   // Edges
   const edges: TreeEdge[] = couples.map(([a, b, type]) => ({ kind: "couple" as const, a, b, type }));
+  for (const [a, b] of coParentPairs) if (gen.get(a) === gen.get(b)) edges.push({ kind: "coparent", a, b });
   const byParents = new Map<string, { parents: string[]; children: string[] }>();
   for (const id of ids) {
     const ps = (parentsOf.get(id) ?? []).slice().sort();
@@ -695,7 +719,10 @@ export function treeLayout(ids: string[], rels: Relationship[], rootHint: string
     e.children.push(id);
     byParents.set(k, e);
   }
-  for (const e of byParents.values()) edges.push({ kind: "children", ...e });
+  for (const e of byParents.values()) {
+    const apart = e.parents.length === 2 && coupled.get(e.parents[0]!) !== e.parents[1];
+    edges.push({ kind: "children", ...e, ...(apart ? { apart } : {}) });
+  }
   // Siblings with no parents in the map: bracket them together.
   const sibDone = new Set<string>();
   for (const r of rels) {
@@ -842,29 +869,35 @@ export function splitExtended(piece: string[], anchors: string[], treeRels: Rela
   const parents = treeRels.filter((r) => r.type === "parent" && anchors.includes(r.b) && inPiece.has(r.a)).map((r) => r.a);
   if (!parents.length) return { core: piece, extended: [] };
   const core = new Set(parents);
+  /** Related by blood to you (or a step-kid in a sibling's home); exes are kept, but not their other kids. */
+  const blood = new Set<string>();
+  const coParents = new Set<string>();
   const isMate = (r: Relationship) => r.type === "spouse" || r.type === "partner";
   let grew = true;
   while (grew) {
     grew = false;
-    const add = (id: string) => {
-      if (inPiece.has(id) && !core.has(id)) {
-        core.add(id);
-        grew = true;
-      }
+    const add = (id: string, kind?: "blood" | "coparent") => {
+      if (!inPiece.has(id) || core.has(id)) return;
+      core.add(id);
+      if (kind === "blood") blood.add(id);
+      if (kind === "coparent") coParents.add(id);
+      grew = true;
     };
     for (const r of treeRels) {
-      // descendants of anyone in the core
-      if (r.type === "parent" && core.has(r.a)) add(r.b);
+      // descendants (not the other kids of an ex)
+      if (r.type === "parent" && core.has(r.a) && !coParents.has(r.a)) add(r.b, "blood");
+      // the other parent of a child in the family: your brother's ex, your dad's ex
+      if (r.type === "parent" && blood.has(r.b) && !parents.includes(r.b)) add(r.a, "coparent");
       // spouses: the other parent, siblings' husbands and wives, and so on
       if (isMate(r)) {
-        if (core.has(r.a)) add(r.b);
-        if (core.has(r.b)) add(r.a);
+        if (core.has(r.a) && !coParents.has(r.a)) add(r.b);
+        if (core.has(r.b) && !coParents.has(r.b)) add(r.a);
       }
       // your siblings (and theirs), even without parents recorded
       if (r.type === "sibling") {
-        const sibOfCore = (x: string) => (anchors.includes(x) || (core.has(x) && !parents.includes(x)));
-        if (sibOfCore(r.a)) add(r.b);
-        if (sibOfCore(r.b)) add(r.a);
+        const sibOfCore = (x: string) => anchors.includes(x) || (core.has(x) && !parents.includes(x) && !coParents.has(x));
+        if (sibOfCore(r.a)) add(r.b, "blood");
+        if (sibOfCore(r.b)) add(r.a, "blood");
       }
     }
   }

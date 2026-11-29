@@ -79,7 +79,8 @@ export function householdRelation(
   const toMe = mine ? (conns.get(SELF_ID) ?? []).find((c) => c.rel.id === mine.rel.id) : undefined;
   const kin = kinshipMap(data).get(personId);
   // The user's own word for a direct family link ("wife") beats a neutral term ("spouse").
-  const ownWord = toMe && FAMILY_TYPES.has(toMe.role) && !person?.gender ? roleWord(toMe, true).word : undefined;
+  const label = toMe?.rel.label?.trim();
+  const ownWord = toMe && FAMILY_TYPES.has(toMe.role) && label && ROLE_NOUN.test(label) && !/[,;]/.test(label) && (!person?.gender || /half|step/i.test(label)) ? label.toLowerCase() : undefined;
   if (partner && personId === partner.id) return { side: "partner", text: `Your ${ownWord ?? kin?.word ?? (toMe ? roleWord(toMe, true, person?.gender).word : "partner")}` };
   // Family: "Your dad", "Your sister-in-law", "Your nephew".
   if (ownWord) return { side: "mine", text: `Your ${ownWord}` };
