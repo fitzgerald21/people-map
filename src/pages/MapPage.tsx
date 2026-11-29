@@ -49,7 +49,15 @@ export default function MapPage() {
   const conns = useConnectionIndex();
   const fullFamily = useFamilyLayout("family");
   const fullGroups = useFamilyLayout("groups");
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  /** Open badges: badge key (a person, or a couple "a|b") -> the people it revealed. */
+  const [opened, setOpened] = useState<Map<string, string[]>>(() => new Map());
+  const toggleOpen = (key: string, ids: string[]) =>
+    setOpened((cur) => {
+      const next = new Map(cur);
+      if (next.has(key)) next.delete(key);
+      else next.set(key, ids);
+      return next;
+    });
 
   // Close circle: your family + people linked to you or your partner (+ anyone you expand).
   const visible = useMemo(() => {
@@ -59,12 +67,9 @@ export default function MapPage() {
     // Your household plus both families beside it.
     for (const [id, g] of fullFamily.groupOf) if (home && (g === home || g.startsWith(`${home}:side:`))) v.add(id);
     for (const hub of [SELF_ID, fullFamily.partnerId]) if (hub) for (const c of conns.get(hub) ?? []) v.add(c.person.id);
-    for (const e of expanded) if (people[e]) {
-      v.add(e);
-      for (const c of conns.get(e) ?? []) v.add(c.person.id);
-    }
+    for (const ids of opened.values()) for (const id of ids) if (people[id]) v.add(id);
     return v;
-  }, [organize, fullFamily, conns, expanded, people]);
+  }, [organize, fullFamily, conns, opened, people]);
 
   const layout = useMemo(() => {
     if (!visible) return organize === "groups" ? fullGroups : fullFamily;
@@ -105,38 +110,44 @@ export default function MapPage() {
     [visible, conns],
   );
   const hiddenCount = (id: string) => hiddenOf(id).size;
-  // "+N" badges to show someone's people, and "−" to fold them back up. Couples share one
-  // badge for the people they have in common (their kids).
+  // "+N" badges to show someone's people, and "−" to fold them back up. Each badge works on
+  // its own: a couple's badge is for the people they share (their kids); each person's badge
+  // is for their own people (a brother, coworkers...).
   const badges = useMemo(() => {
     if (!visible) return [];
     const out: Array<{ key: string; ids: string[]; label: string; x: number; y: number }> = [];
+    /** Hidden people of `id`, as if badge `key` were closed. */
+    const hiddenAs = (id: string, key: string) => {
+      const mine = new Set(opened.get(key) ?? []);
+      return new Set((conns.get(id) ?? []).map((c) => c.person.id).filter((x) => !visible.has(x) || (mine.has(x) && ![...opened].some(([k, ids]) => k !== key && ids.includes(x)))));
+    };
+    const push = (key: string, ids: string[], x: number, y: number) => {
+      if (opened.has(key)) out.push({ key, ids: opened.get(key)!, label: "−", x, y });
+      else if (ids.length) out.push({ key, ids, label: `+${ids.length}`, x, y });
+    };
     const handled = new Set<string>();
     for (const e of layout.edges) {
       if (e.kind !== "couple" || !people[e.a] || !people[e.b]) continue;
-      const ha = hiddenOf(e.a);
-      const hb = hiddenOf(e.b);
-      const shared = [...ha].filter((x) => hb.has(x)).length;
-      const open = expanded.has(e.a) || expanded.has(e.b);
-      if (!shared && !open) continue;
       const na = layout.nodes.get(e.a)!;
       const nb = layout.nodes.get(e.b)!;
-      out.push({ key: `${e.a}|${e.b}`, ids: [e.a, e.b], label: shared ? `+${shared}` : "−", x: (na.x + nb.x) / 2, y: (na.y + nb.y) / 2 });
-      if (!shared) handled.add(e.a).add(e.b);
-      else {
-        // their own (not shared) people still get a personal badge
-        if (ha.size > shared) out.push({ key: e.a, ids: [e.a], label: `+${ha.size - shared}`, x: na.x + NODE_R, y: na.y + NODE_R - 6 });
-        if (hb.size > shared) out.push({ key: e.b, ids: [e.b], label: `+${hb.size - shared}`, x: nb.x + NODE_R, y: nb.y + NODE_R - 6 });
-        handled.add(e.a).add(e.b);
+      const ck = `${e.a}|${e.b}`;
+      const hb = hiddenAs(e.b, ck);
+      push(ck, [...hiddenAs(e.a, ck)].filter((x) => hb.has(x)), (na.x + nb.x) / 2, (na.y + nb.y) / 2);
+      for (const [me, other, n] of [
+        [e.a, e.b, na],
+        [e.b, e.a, nb],
+      ] as const) {
+        const theirs = hiddenAs(other, me);
+        push(me, [...hiddenAs(me, me)].filter((x) => !theirs.has(x)), n.x + NODE_R, n.y + NODE_R - 6);
+        handled.add(me);
       }
     }
     for (const n of layout.nodes.values()) {
       if (n.ghostOf || !people[n.id] || handled.has(n.id)) continue;
-      const own = hiddenOf(n.id).size;
-      if (own) out.push({ key: n.id, ids: [n.id], label: `+${own}`, x: n.x + NODE_R, y: n.y + NODE_R - 6 });
-      else if (expanded.has(n.id)) out.push({ key: n.id, ids: [n.id], label: "−", x: n.x + NODE_R, y: n.y + NODE_R - 6 });
+      push(n.id, [...hiddenAs(n.id, n.id)], n.x + NODE_R, n.y + NODE_R - 6);
     }
     return out;
-  }, [visible, layout, people, hiddenOf, expanded]);
+  }, [visible, layout, people, conns, opened]);
 
   // Short relation under each name on the map ("Dad", "Coworker & friend", "Jordan's friend").
   const labels = useMemo(() => {
@@ -412,19 +423,14 @@ export default function MapPage() {
                 transform={`translate(${b.x},${b.y})`}
                 className="cursor-pointer"
                 role="button"
-                aria-label={b.label === "−" ? "Hide their people" : `Show ${b.ids.map((id) => people[id]?.name).join(" and ")}'s people`}
+                aria-label={`${b.label === "−" ? "Hide" : "Show"} ${b.key
+                  .split("|")
+                  .map((id) => people[id]?.name)
+                  .join(" and ")}'s people`}
                 onClick={() => {
                   if (gesture.current.moved) return;
-                  const on = b.ids.some((id) => expanded.has(id));
-                  if (!on) recenter.current = b.ids[0]!;
-                  setExpanded((cur) => {
-                    const next = new Set(cur);
-                    for (const id of b.ids) {
-                      if (on) next.delete(id);
-                      else next.add(id);
-                    }
-                    return next;
-                  });
+                  if (!opened.has(b.key)) recenter.current = b.key.split("|")[0]!;
+                  toggleOpen(b.key, b.ids);
                 }}
               >
                 {/* bigger invisible target for fingers */}
@@ -479,17 +485,12 @@ export default function MapPage() {
         <InfoCard
           person={sel}
           hidden={hiddenCount(sel.id)}
-          expanded={expanded.has(sel.id)}
+          expanded={opened.has(sel.id)}
           onToggleExpand={
-            organize === "close" && (hiddenCount(sel.id) > 0 || expanded.has(sel.id))
+            organize === "close" && (hiddenCount(sel.id) > 0 || opened.has(sel.id))
               ? () => {
                   recenter.current = sel.id;
-                  setExpanded((cur) => {
-                    const next = new Set(cur);
-                    if (next.has(sel.id)) next.delete(sel.id);
-                    else next.add(sel.id);
-                    return next;
-                  });
+                  toggleOpen(sel.id, [...hiddenOf(sel.id)]);
                 }
               : undefined
           }
