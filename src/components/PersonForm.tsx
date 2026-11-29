@@ -16,6 +16,7 @@ import { useUI } from "./uiStore";
 type Draft = {
   name: string;
   nickname: string;
+  gender: "" | "female" | "male";
   meType: RelType | "";
   meLabel: string;
   alsoPartner: boolean;
@@ -72,6 +73,7 @@ function toDraft(p: Person | undefined, initialName: string, d: Dataset): Draft 
   return {
     name: p?.name ?? initialName,
     nickname: p?.nickname ?? "",
+    gender: p?.gender ?? "",
     meType,
     meLabel: me.rel?.label ?? legacy?.label ?? "",
     alsoPartner: !!(p && partner && meType && between(d, p.id, partner.id).some((r) => roleOfOther(r, partner.id) === meType)),
@@ -120,6 +122,7 @@ export function PersonFormModal() {
     const fields = {
       name,
       nickname: clean(d.nickname),
+      gender: d.gender || undefined,
       occupation: clean(d.occupation),
       company: clean(d.company),
       location: clean(d.location),
@@ -251,6 +254,13 @@ export function PersonFormModal() {
           <>
             <Field label="Nickname">
               <input className="input" value={d.nickname} onChange={(e) => set("nickname", e.target.value)} />
+            </Field>
+            <Field label="Gender (for words like sister / brother)">
+              <select className="input" value={d.gender} onChange={(e) => set("gender", e.target.value as Draft["gender"])}>
+                <option value="">Not set</option>
+                <option value="female">Female</option>
+                <option value="male">Male</option>
+              </select>
             </Field>
             <Field label="Company / school">
               <input className="input" value={d.company} onChange={(e) => set("company", e.target.value)} />

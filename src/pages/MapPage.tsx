@@ -4,8 +4,12 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { Avatar } from "../components/Avatar";
 import { useUI } from "../components/uiStore";
 import { useConnectionIndex, useData, useFamilyLayout, useSearchIndex } from "../data/store";
+import { buildFamilyLayout } from "../lib/familyLayout";
+import { buildConnectionIndex } from "../lib/relationships";
 import { NODE_R, type Circle, type FamilyLayout, type Group, type TreeEdge } from "../lib/familyLayout";
 import { REL_DEFS, type RelGroup } from "../lib/relationships";
+
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 import { search } from "../lib/search";
 import { SELF_ID, householdRelation } from "../lib/self";
 import type { Person } from "../lib/types";
@@ -38,11 +42,78 @@ const MAX_K = 2.5;
 const clampK = (k: number) => Math.min(MAX_K, Math.max(MIN_K, k));
 
 export default function MapPage() {
-  const organize = useUI((s) => s.organize);
-  const setOrganize = useUI((s) => s.setOrganize);
-  const layout = useFamilyLayout(organize);
+  const organize = useUI((s) => s.mapView);
+  const setOrganize = useUI((s) => s.setMapView);
   const people = useData((s) => s.people);
+  const relationships = useData((s) => s.relationships);
   const conns = useConnectionIndex();
+  const fullFamily = useFamilyLayout("family");
+  const fullGroups = useFamilyLayout("groups");
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+
+  // Close circle: your family + people linked to you or your partner (+ anyone you expand).
+  const visible = useMemo(() => {
+    if (organize !== "close") return null;
+    const v = new Set<string>();
+    const home = fullFamily.groupOf.get(SELF_ID);
+    for (const [id, g] of fullFamily.groupOf) if (g === home) v.add(id);
+    for (const hub of [SELF_ID, fullFamily.partnerId]) if (hub) for (const c of conns.get(hub) ?? []) v.add(c.person.id);
+    for (const e of expanded) if (people[e]) {
+      v.add(e);
+      for (const c of conns.get(e) ?? []) v.add(c.person.id);
+    }
+    return v;
+  }, [organize, fullFamily, conns, expanded, people]);
+
+  const layout = useMemo(() => {
+    if (!visible) return organize === "groups" ? fullGroups : fullFamily;
+    const sub = {
+      people: Object.fromEntries(Object.entries(people).filter(([id]) => visible.has(id))),
+      relationships: Object.fromEntries(Object.entries(relationships).filter(([, r]) => visible.has(r.a) && visible.has(r.b))),
+      notes: {},
+    };
+    return buildFamilyLayout(sub, buildConnectionIndex(sub), { mode: "close" });
+  }, [visible, organize, fullGroups, fullFamily, people, relationships]);
+
+  // After expanding someone, keep them in view as the layout shifts.
+  const recenter = useRef<string | null>(null);
+  useEffect(() => {
+    const id = recenter.current;
+    recenter.current = null;
+    if (!id || !layout.nodes.has(id) || !size.w) return;
+    // Frame the person and everyone connected to them, above the info card on phones.
+    const hubs = new Set([SELF_ID, layout.partnerId]);
+    const pts = [id, ...(conns.get(id) ?? []).map((c) => c.person.id).filter((x) => !hubs.has(x))]
+      .map((x) => layout.nodes.get(x))
+      .filter((n): n is NonNullable<typeof n> => !!n);
+    const minX = Math.min(...pts.map((p) => p.x)) - NODE_R - 60;
+    const maxX = Math.max(...pts.map((p) => p.x)) + NODE_R + 60;
+    const minY = Math.min(...pts.map((p) => p.y)) - NODE_R - 40;
+    const maxY = Math.max(...pts.map((p) => p.y)) + NODE_R + 50;
+    const top = 64; // search box
+    const bottom = size.h - (size.w < 640 ? 300 : 0); // info card
+    const availH = bottom - top;
+    const k = clampK(Math.min(size.w / (maxX - minX), availH / (maxY - minY), 1));
+    setView({ k, x: size.w / 2 - ((minX + maxX) / 2) * k, y: top + availH / 2 - ((minY + maxY) / 2) * k });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout]);
+
+  /** How many of someone's people are hidden in the close view. */
+  const hiddenCount = (id: string) => (visible ? (conns.get(id) ?? []).filter((c) => !visible.has(c.person.id)).length : 0);
+
+  // Short relation under each name on the map ("Dad", "Coworker & friend", "Jordan's friend").
+  const labels = useMemo(() => {
+    const data = { people, relationships, notes: {} };
+    const m = new Map<string, string>();
+    for (const id of layout.nodes.keys()) {
+      const r = householdRelation(id, data, conns);
+      const first = r.text.split(" · ")[0]!;
+      if (r.side === "mine" || r.side === "partner") m.set(id, cap(first.replace(/^Your /, "")));
+      else if (r.side === "shared") m.set(id, first.startsWith("Your ") ? cap(first.replace(/^Your /, "")) : first.replace(/ of you & .+$/, " of both"));
+      else if (r.side === "theirs") m.set(id, first);
+    }
+    return m;
+  }, [layout, people, relationships, conns]);
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const wrap = useRef<HTMLDivElement>(null);
@@ -96,8 +167,14 @@ export default function MapPage() {
         { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
       );
       const k = Math.min((size.w - 48) / (b.maxX - b.minX), (size.h - 48) / (b.maxY - b.minY));
+      const kHome = Math.min((size.w - 48) / hh.w, (size.h - 48) / hh.h);
       if (k >= 0.5) fitTo(b);
-      else fitTo({ minX: hh.x, minY: hh.y, maxX: hh.x + hh.w, maxY: hh.y + hh.h }, 1);
+      else if (kHome >= 0.6) fitTo({ minX: hh.x, minY: hh.y, maxX: hh.x + hh.w, maxY: hh.y + hh.h }, 1);
+      else {
+        // A big family on a small screen: start on you, readable.
+        const me = layout.nodes.get(SELF_ID);
+        if (me) setView({ k: 0.8, x: size.w / 2 - me.x * 0.8, y: size.h / 2.6 - me.y * 0.8 });
+      }
     }
   }, [layout, size.w, size.h, fitTo]);
 
@@ -247,6 +324,7 @@ export default function MapPage() {
             {layout.groups.map((g) => (
               <GroupCard key={g.id} g={g} />
             ))}
+            <HomeBand layout={layout} />
             <TreeEdges edges={layout.edges} layout={layout} dimTo={related} />
             {selectedLinks.map(({ c, a, b }) => (
               <path
@@ -268,6 +346,8 @@ export default function MapPage() {
                   p={p}
                   x={n.x}
                   y={n.y}
+                  sub={labels.get(n.id)}
+                  more={hiddenCount(n.id)}
                   selected={selected === n.id}
                   dim={!!related && !related.has(n.id)}
                   onSelect={() => {
@@ -297,6 +377,7 @@ export default function MapPage() {
       <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 rounded-xl bg-white/95 p-1 text-xs font-medium shadow-sm ring-1 ring-zinc-200 backdrop-blur dark:bg-zinc-900/95 dark:ring-zinc-800" style={sel ? { display: "none" } : undefined}>
         {(
           [
+            ["close", "Close"],
             ["family", "Families"],
             ["groups", "Groups"],
           ] as const
@@ -322,6 +403,21 @@ export default function MapPage() {
       {sel && (
         <InfoCard
           person={sel}
+          hidden={hiddenCount(sel.id)}
+          expanded={expanded.has(sel.id)}
+          onToggleExpand={
+            organize === "close" && (hiddenCount(sel.id) > 0 || expanded.has(sel.id))
+              ? () => {
+                  recenter.current = sel.id;
+                  setExpanded((cur) => {
+                    const next = new Set(cur);
+                    if (next.has(sel.id)) next.delete(sel.id);
+                    else next.add(sel.id);
+                    return next;
+                  });
+                }
+              : undefined
+          }
           onClose={() => select(null)}
           onOpen={() => navigate(`/people/${sel.id}`)}
           onPick={(id) => {
@@ -443,7 +539,37 @@ const TreeEdges = memo(function TreeEdges({ edges, layout, dimTo }: { edges: Tre
   );
 });
 
-const PersonNode = memo(function PersonNode({ p, x, y, selected, dim, onSelect }: { p: Person; x: number; y: number; selected: boolean; dim: boolean; onSelect: () => void }) {
+/** Soft highlight behind you, your partner and your kids, when it doesn't cover anyone else. */
+const HomeBand = memo(function HomeBand({ layout }: { layout: FamilyLayout }) {
+  const pts = layout.homeUnit.map((id) => layout.nodes.get(id)).filter((n): n is NonNullable<typeof n> => !!n);
+  if (pts.length < 2) return null;
+  const x0 = Math.min(...pts.map((p) => p.x)) - NODE_R - 26;
+  const x1 = Math.max(...pts.map((p) => p.x)) + NODE_R + 26;
+  const y0 = Math.min(...pts.map((p) => p.y)) - NODE_R - 10;
+  const y1 = Math.max(...pts.map((p) => p.y)) + NODE_R + 44;
+  for (const n of layout.nodes.values()) if (!layout.homeUnit.includes(n.id) && n.x > x0 && n.x < x1 && n.y > y0 && n.y < y1) return null;
+  return <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={20} fill="#6366f1" fillOpacity={0.14} stroke="#6366f1" strokeOpacity={0.45} strokeDasharray="6 5" />;
+});
+
+const PersonNode = memo(function PersonNode({
+  p,
+  x,
+  y,
+  sub,
+  more,
+  selected,
+  dim,
+  onSelect,
+}: {
+  p: Person;
+  x: number;
+  y: number;
+  sub?: string;
+  more: number;
+  selected: boolean;
+  dim: boolean;
+  onSelect: () => void;
+}) {
   const me = p.id === SELF_ID;
   const label = me ? "You" : p.name.length > 17 ? `${p.name.slice(0, 16)}…` : p.name;
   return (
@@ -456,6 +582,19 @@ const PersonNode = memo(function PersonNode({ p, x, y, selected, dim, onSelect }
       <text textAnchor="middle" y={NODE_R + 18} className="pointer-events-none fill-zinc-700 text-[12.5px] font-medium dark:fill-zinc-200">
         {label}
       </text>
+      {sub && (
+        <text textAnchor="middle" y={NODE_R + 33} className="pointer-events-none fill-zinc-500 text-[11px] dark:fill-zinc-400">
+          {sub.length > 20 ? `${sub.slice(0, 19)}…` : sub}
+        </text>
+      )}
+      {more > 0 && (
+        <g transform={`translate(${NODE_R - 2},${NODE_R - 6})`} className="pointer-events-none">
+          <rect x={-4} y={-9} width={more > 9 ? 26 : 22} height={17} rx={8.5} className="fill-zinc-700 stroke-white dark:fill-zinc-200 dark:stroke-zinc-900" strokeWidth={2} />
+          <text x={more > 9 ? 9 : 7} y={3.5} textAnchor="middle" className="fill-white text-[10px] font-semibold dark:fill-zinc-900">
+            +{more}
+          </text>
+        </g>
+      )}
       {p.favorite && (
         <text x={NODE_R - 4} y={-NODE_R + 8} className="pointer-events-none text-[13px]">
           ★
@@ -579,7 +718,23 @@ function Legend({ layout }: { layout: FamilyLayout }) {
   );
 }
 
-function InfoCard({ person, onClose, onOpen, onPick }: { person: Person; onClose: () => void; onOpen: () => void; onPick: (id: string) => void }) {
+function InfoCard({
+  person,
+  hidden,
+  expanded,
+  onToggleExpand,
+  onClose,
+  onOpen,
+  onPick,
+}: {
+  person: Person;
+  hidden: number;
+  expanded: boolean;
+  onToggleExpand?: () => void;
+  onClose: () => void;
+  onOpen: () => void;
+  onPick: (id: string) => void;
+}) {
   const data = useData();
   const conns = useConnectionIndex();
   const rel = householdRelation(person.id, data, conns);
@@ -613,6 +768,11 @@ function InfoCard({ person, onClose, onOpen, onPick }: { person: Person; onClose
           </div>
         )}
         <div className="mt-3 flex gap-2">
+          {onToggleExpand && (
+            <button className="btn-secondary flex-1" onClick={onToggleExpand}>
+              {expanded ? `Hide ${person.name.split(" ")[0]}'s people` : `Show ${person.name.split(" ")[0]}'s people (${hidden})`}
+            </button>
+          )}
           <button className="btn-primary flex-1" onClick={onOpen}>
             Open profile
           </button>

@@ -9,9 +9,14 @@ A personal "people map" — remember everyone in your life: names, kids, spouses
 ## Features
 
 - **You're in the map**: you (and your spouse or partner) sit at the center. People link to you, to your partner, or to both ("friends of you & your wife"), so every list and the map can say how you know someone.
-- **People list**: grouped by family ("The Bakers · Friends of you & Jordan"), by group (Residency, Yoga, Work…) or A–Z, with context on every row ("Your sister · Married to Marco", "Child of Sam & Daniel · 1 yr").
+- **People list**: grouped by family, by group (Residency, Yoga, Work…) or A–Z. Big families are split into households ("You & Jordan", "Ron & Kim", "Ben & Hana"), and every row says how you know them ("Your dad", "Your nephew · 5 yrs", "Child of Sam & Dan").
 - **Rich profiles**: job, location, birthday (with age and countdown), how you met, contact info, custom facts ("Allergy: shellfish"), groups, connections with wedding dates, and a timeline of notes and events.
-- **Map**: your household in the middle, every other family drawn as a small family tree (couples side by side, kids underneath), placed by how they connect to you: shared friends below, your people on one side, your partner's on the other. Switch to **Groups** to organize everyone by group instead. Tap anyone to highlight their connections.
+- **Map**, three views:
+  - **Close** (default): your family tree plus the people linked directly to you or your partner, sorted into cards like "Friends of you & Jordan" or "Harbor Co · Your coworkers". People with more connections show a "+3" badge; tap them and choose "Show their people" to bring in their family.
+  - **Families**: every family as its own small tree (couples side by side, kids underneath, siblings in birth order), placed by how they connect to you.
+  - **Groups**: everyone organized by group (Residency, Yoga, a company…), with whole families kept together.
+  Names carry a short relation underneath ("Dad", "Sister-in-law", "Coworker & friend"), and your own household is highlighted.
+- **Family words**: relations are worked out through the tree, so your brother's wife shows as "Your sister-in-law" and his son as "Your nephew" (gendered words when gender is known).
 - **Upcoming**: birthdays (with the age they're turning), anniversaries, and planned events, grouped by today / this week / this month / later, plus a nudge for close people with no birthday saved.
 - **AI assistant** (Anthropic, OpenRouter or DeepInfra): logs people/relationships/notes/groups from natural language, edits or removes notes, and answers questions ("What's Adam's son's name?"). Every AI change is listed and undoable.
 - **Voice**: tap the mic anywhere, talk, done. Recordings can run up to 20 minutes, so you can brain-dump everyone you know in one go and the assistant records them in batches. Transcribed by Whisper (`whisper-large-v3-turbo`) on Groq, primed with the names already in your map so they're spelled right.

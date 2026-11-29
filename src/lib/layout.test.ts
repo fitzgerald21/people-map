@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { saveChanges } from "../ai/tools";
-import { buildFamilyLayout, NODE_W } from "./familyLayout";
+import { buildFamilyLayout, NODE_W, splitHouseholds } from "./familyLayout";
 import { applyOps, newNote, newPerson, relationshipOp } from "./ops";
 import { buildConnectionIndex } from "./relationships";
 import { SELF_ID, householdRelation, migrationOps, relationFromText } from "./self";
@@ -70,7 +70,7 @@ describe("family layout", () => {
     expect(byTitle["Your family"]!.circle).toBe("household");
     expect(byTitle["Your family"]!.memberIds).toEqual(expect.arrayContaining([SELF_ID, w.people.jordan!.id, w.people.mom!.id, w.people.lmom!.id, w.people.sis!.id]));
     expect(byTitle["The Bakers"]!.circle).toBe("shared");
-    expect(byTitle["The Bakers"]!.subtitle).toBe("Friends of you & Jordan");
+    expect(byTitle["The Bakers"]!.subtitle).toBe("Sam & Daniel · friends of you & Jordan");
     expect(byTitle["The Freemans"]!.circle).toBe("mine");
     expect(byTitle["The Parks"]!.circle).toBe("connected");
     expect(byTitle["Jordan's coworkers"]!.memberIds).toHaveLength(3);
@@ -143,9 +143,55 @@ describe("groups", () => {
 
     const grp = buildFamilyLayout(w.d, conns, { mode: "groups" });
     const yoga = grp.groups.find((g) => g.title === "Yoga")!;
-    expect(yoga.memberIds.sort()).toEqual([w.people.jake!.id, w.people.sally!.id].sort());
+    // Whole families come along into the group
+    expect(yoga.memberIds.sort()).toEqual([w.people.jake!.id, w.people.emma!.id, w.people.sally!.id, w.people.adam!.id].sort());
+    expect(yoga.blocks.filter((b) => b.tree)).toHaveLength(2);
     expect(grp.groups.find((g) => g.circle === "household")!.memberIds).toContain(SELF_ID);
     expect(grp.nodes.size).toBe(Object.keys(w.d.people).length);
+  });
+});
+
+describe("kinship", () => {
+  it("names family members relative to the user", () => {
+    const w = ourMap();
+    const g = (k: string, gender: "female" | "male") => {
+      const p = w.d.people[w.people[k]!.id]!;
+      w.d = applyOps(w.d, [{ type: "put", collection: "people", doc: { ...p, gender } }]);
+    };
+    g("mom", "female");
+    g("dad", "male");
+    g("sis", "female");
+    g("lmom", "female");
+    const nephew = w.P("nephew", "Leo Riley");
+    w.R(nephew, w.people.sis!.id, "child");
+    g("nephew", "male");
+    const bil = w.P("bil", "Chris Lane");
+    w.R(bil, w.people.sis!.id, "spouse");
+    g("bil", "male");
+    const conns = buildConnectionIndex(w.d);
+    const t = (k: string) => householdRelation(w.people[k]!.id, w.d, conns).text;
+    expect(t("dad")).toBe("Your dad");
+    expect(t("sis")).toBe("Your sister");
+    expect(t("lmom")).toBe("Your mother-in-law");
+    expect(t("nephew")).toBe("Your nephew");
+    expect(t("bil")).toBe("Your brother-in-law");
+    // Kids of friends: "Sam's child", not "Sam's parent"
+    expect(householdRelation(w.people.james!.id, w.d, conns).text).toMatch(/'s child$/);
+  });
+
+  it("splits a big family into households, siblings in birth order", () => {
+    const w = ourMap();
+    const sis = w.d.people[w.people.sis!.id]!;
+    w.d = applyOps(w.d, [
+      { type: "put", collection: "people", doc: { ...sis, birthday: "1990-01-01" } },
+      { type: "put", collection: "people", doc: { ...w.d.people[SELF_ID]!, birthday: "1994-11-17" } },
+    ]);
+    const L = buildFamilyLayout(w.d, buildConnectionIndex(w.d));
+    expect(L.nodes.get(w.people.sis!.id)!.x).toBeLessThan(L.nodes.get(SELF_ID)!.x);
+    const hh = L.groups.find((g) => g.circle === "household")!;
+    const parts = splitHouseholds(hh.memberIds, w.d);
+    expect(parts.find((p) => p.includes(SELF_ID))).toEqual(expect.arrayContaining([SELF_ID, w.people.jordan!.id]));
+    expect(parts.find((p) => p.includes(w.people.mom!.id))).toEqual(expect.arrayContaining([w.people.mom!.id, w.people.dad!.id]));
   });
 });
 

@@ -9,6 +9,8 @@ export interface Person {
   name: string;
   /** The app's user. Exactly one person (id "me") has this. */
   isSelf?: boolean;
+  /** Only used for words like sister/brother, mom/dad, niece/nephew. */
+  gender?: "female" | "male";
   nickname?: string;
   /**
    * Legacy free-text relation to the user ("Sister"). New data links people to the

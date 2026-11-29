@@ -34,6 +34,8 @@ export interface Group {
   h: number;
   /** For families: the group this one hangs off (for "connected" families). */
   anchorId?: string;
+  /** Sub-layouts: whole families (drawn as trees) and loose people (a grid). */
+  blocks: Array<{ ids: string[]; tree: boolean }>;
 }
 
 export interface NodePos {
@@ -66,13 +68,17 @@ export interface FamilyLayout {
   groupLinks: GroupLink[];
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   partnerId?: string;
+  /** You, your spouse/partner and your kids. */
+  homeUnit: string[];
 }
 
 const TREE_TYPES = new Set<RelType>(["spouse", "partner", "parent", "sibling"]);
+/** When someone is both (coworker + friend), the more specific context wins. */
+const GROUP_PRIORITY: RelGroup[] = ["family", "work", "friends", "other"];
 
 // ---------------------------------------------------------------------------
 
-export type OrganizeMode = "family" | "groups";
+export type OrganizeMode = "family" | "groups" | "close";
 
 /**
  * family: households and family trees (people who belong to a group, e.g. a
@@ -81,6 +87,8 @@ export type OrganizeMode = "family" | "groups";
  */
 export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]>, opts: { mode?: OrganizeMode } = {}): FamilyLayout {
   const mode = opts.mode ?? "family";
+  /** close: people linked to you/your partner are sorted into categories; their families hang off them. */
+  const flat = mode === "close";
   const people = Object.values(data.people);
   const rels = Object.values(data.relationships).filter((r) => data.people[r.a] && data.people[r.b]);
   const hasSelf = !!data.people[SELF_ID];
@@ -134,7 +142,7 @@ export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]
         groupVotes.set(g, (groupVotes.get(g) ?? 0) + 1);
       }
     }
-    const group = [...groupVotes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "other";
+    const group = [...groupVotes.entries()].sort((a, b) => b[1] - a[1] || GROUP_PRIORITY.indexOf(a[0]) - GROUP_PRIORITY.indexOf(b[0]))[0]?.[0] ?? "other";
     let circle: Circle = toMe && toPartner ? "shared" : toMe ? "mine" : toPartner ? "theirs" : "connected";
     if (circle === "connected" && !ids.some((id) => (conns.get(id) ?? []).length)) circle = "loose";
     protos.push({ key, ids, circle, group });
@@ -157,36 +165,70 @@ export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]
     if (!links.length) return { circle: (conns.get(id) ?? []).length ? "connected" : "loose", group: "other" };
     const toMe = links.some((c) => c.person.id === SELF_ID);
     const toPartner = links.some((c) => c.person.id !== SELF_ID);
-    return { circle: toMe && toPartner ? "shared" : toMe ? "mine" : "theirs", group: REL_DEFS[links[0]!.role].group };
+    const groupsOf = links.map((c) => REL_DEFS[c.role].group);
+    return { circle: toMe && toPartner ? "shared" : toMe ? "mine" : "theirs", group: GROUP_PRIORITY.find((g) => groupsOf.includes(g)) ?? "other" };
   };
 
   interface Bucket {
     key: string;
     tag?: string;
     ids: string[];
+    families: Proto[];
     votes: Array<{ circle: Circle; group: RelGroup }>;
   }
   const groups: Group[] = [];
   const buckets = new Map<string, Bucket>();
+  const bucket = (key: string, tag?: string) => {
+    const b = buckets.get(key) ?? { key, tag, ids: [], families: [], votes: [] };
+    buckets.set(key, b);
+    return b;
+  };
   const toBucket = (id: string, key: string, tag?: string) => {
-    const b = buckets.get(key) ?? { key, tag, ids: [], votes: [] };
+    const b = bucket(key, tag);
     b.ids.push(id);
     b.votes.push(personSide(id));
-    buckets.set(key, b);
+  };
+  /** A family's group: the tag most of its members share (ties: the bigger group). */
+  const familyTag = (pr: Proto) => {
+    const votes = new Map<string, number>();
+    for (const id of pr.ids) for (const t of data.people[id]!.tags) votes.set(t, (votes.get(t) ?? 0) + 1);
+    return [...votes.entries()].sort((a, b) => b[1] - a[1] || tagCount.get(b[0])! - tagCount.get(a[0])! || a[0].localeCompare(b[0]))[0]?.[0];
   };
   for (const pr of protos) {
     if (pr.circle === "household") {
       groups.push(familyGroup(pr));
       continue;
     }
-    if (mode === "groups") {
-      for (const id of pr.ids) {
-        const tag = primaryTag(id, 1);
+    if (flat) {
+      const direct = pr.ids.filter((id) => linkTo(id, SELF_ID).length || linkTo(id, partner?.id).length);
+      for (const id of direct) {
+        const tag = primaryTag(id, 2);
         if (tag) toBucket(id, `tag:${tag.toLowerCase()}`, tag);
         else {
           const side = personSide(id);
-          toBucket(id, side.circle === "connected" || side.circle === "loose" ? `${side.circle}:all` : `${side.circle}:${side.group}`);
+          toBucket(id, `${side.circle}:${side.group}`);
         }
+      }
+      const rest = pr.ids.filter((id) => !direct.includes(id));
+      if (rest.length) groups.push(familyGroup({ ...pr, key: `${pr.key}:rest`, ids: rest, circle: direct.length ? "connected" : pr.circle }));
+      continue;
+    }
+    if (mode === "groups") {
+      // Whole families move together into their group.
+      if (pr.ids.length > 1) {
+        const tag = familyTag(pr);
+        const b = tag ? bucket(`tag:${tag.toLowerCase()}`, tag) : bucket(pr.circle === "connected" || pr.circle === "loose" ? `${pr.circle}:all` : `${pr.circle}:${pr.group}`);
+        b.families.push(pr);
+        const linked = pr.ids.filter((id) => linkTo(id, SELF_ID).length || linkTo(id, partner?.id).length);
+        b.votes.push(...(linked.length ? linked.map(personSide) : [{ circle: pr.circle, group: pr.group }]));
+        continue;
+      }
+      const id = pr.ids[0]!;
+      const tag = primaryTag(id, 1);
+      if (tag) toBucket(id, `tag:${tag.toLowerCase()}`, tag);
+      else {
+        const side = personSide(id);
+        toBucket(id, side.circle === "connected" || side.circle === "loose" ? `${side.circle}:all` : `${side.circle}:${side.group}`);
       }
       continue;
     }
@@ -212,14 +254,33 @@ export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]
       kind: "family",
       circle: pr.circle,
       title: familyTitle(pr.ids, data, partner, pr.circle === "household"),
-      subtitle: circleText(pr.circle, pr.group, partner, pr.ids.length > 1),
+      subtitle: familySubtitle(pr),
       memberIds: pr.ids,
+      blocks: [{ ids: pr.ids, tree: true }],
       x: 0,
       y: 0,
       w: 0,
       h: 0,
     };
   }
+  /** "Michael · your coworker", "Sam & Daniel · friends of you & Jordan", "Through Jake". */
+  function familySubtitle(pr: Proto): string {
+    if (pr.circle === "household") return "";
+    const linked = pr.ids.filter((id) => linkTo(id, SELF_ID).length || linkTo(id, partner?.id).length);
+    const first = (id: string) => firstName(data.people[id]!.name);
+    if (linked.length) {
+      const names = linked.length <= 2 ? linked.map(first).join(" & ") : `${linked.slice(0, 2).map(first).join(", ")} +${linked.length - 2}`;
+      const text = circleText(pr.circle, pr.group, partner, linked.length > 1);
+      return pr.ids.length === 1 ? text : `${names} · ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+    }
+    // Connected through someone else: name them.
+    for (const id of pr.ids) {
+      const via = (conns.get(id) ?? []).find((c) => !pr.ids.includes(c.person.id));
+      if (via) return `Through ${via.person.id === SELF_ID ? "you" : firstName(via.person.name)}`;
+    }
+    return circleText(pr.circle, pr.group, partner, pr.ids.length > 1);
+  }
+
   function bucketGroup(b: Bucket): Group {
     const top = <T,>(xs: T[]) => {
       const m = new Map<T, number>();
@@ -234,8 +295,11 @@ export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]
       circle,
       title: b.tag ?? bucketTitle(circle, group, partner),
       subtitle: b.tag && circle !== "loose" && circle !== "connected" ? circleText(circle, group, partner, true) : "",
-      // Keep families next to each other, then alphabetical.
-      memberIds: b.ids.sort((x, y) => compOf.get(x)!.key.localeCompare(compOf.get(y)!.key) || data.people[x]!.name.localeCompare(data.people[y]!.name)),
+      memberIds: [...b.ids.sort((x, y) => data.people[x]!.name.localeCompare(data.people[y]!.name)), ...b.families.flatMap((f) => f.ids)],
+      blocks: [
+        ...(b.ids.length ? [{ ids: b.ids, tree: false }] : []),
+        ...b.families.sort((x, y) => y.ids.length - x.ids.length).map((f) => ({ ids: f.ids, tree: true })),
+      ],
       x: 0,
       y: 0,
       w: 0,
@@ -248,27 +312,65 @@ export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]
   const edges: TreeEdge[] = [];
   const groupOf = new Map<string, string>();
   const local = new Map<string, Array<{ id: string; x: number; y: number; gen: number }>>();
+  for (const g of groups) for (const id of g.memberIds) groupOf.set(id, g.id);
   for (const g of groups) {
-    for (const id of g.memberIds) groupOf.set(id, g.id);
-    if (g.kind === "bucket") {
-      const n = g.memberIds.length;
-      const cols = Math.max(1, Math.min(n, Math.ceil(Math.sqrt(n * 1.6))));
-      const rows = Math.ceil(n / cols);
-      local.set(
-        g.id,
-        g.memberIds.map((id, i) => ({ id, gen: 0, x: PAD + NODE_W * ((i % cols) + 0.5), y: HEADER_H + PAD / 2 + ROW_H * Math.floor(i / cols) + NODE_R + 6 })),
-      );
-      g.w = cols * NODE_W + PAD * 2;
-      g.h = HEADER_H + rows * ROW_H;
-    } else {
-      const famRels = rels.filter((r) => TREE_TYPES.has(r.type) && groupOf.get(r.a) === g.id && groupOf.get(r.b) === g.id);
-      const t = treeLayout(g.memberIds, famRels, g.circle === "household" ? SELF_ID : undefined, data);
-      local.set(g.id, t.positions);
+    // Lay out each block on its own, then shelf-pack the blocks inside the card.
+    const laid = g.blocks.map((blk) => {
+      if (!blk.tree || blk.ids.length === 1) {
+        // Couples side by side.
+        const mates = rels.filter((r) => (r.type === "spouse" || r.type === "partner") && blk.ids.includes(r.a) && blk.ids.includes(r.b));
+        const ordered: string[] = [];
+        for (const id of blk.ids) {
+          if (ordered.includes(id)) continue;
+          ordered.push(id);
+          const m = mates.find((r) => r.a === id || r.b === id);
+          const other = m ? (m.a === id ? m.b : m.a) : undefined;
+          if (other && !ordered.includes(other)) ordered.push(other);
+        }
+        blk.ids = ordered;
+        const n = blk.ids.length;
+        const colsFor = Math.max(1, Math.min(n, Math.ceil(Math.sqrt(n * 1.6))));
+        for (const m of mates) {
+          const i = blk.ids.indexOf(m.a);
+          const j = blk.ids.indexOf(m.b);
+          if (Math.abs(i - j) === 1 && Math.floor(i / colsFor) === Math.floor(j / colsFor)) edges.push({ kind: "couple", a: m.a, b: m.b, type: m.type });
+        }
+        const cols = Math.max(1, Math.min(n, Math.ceil(Math.sqrt(n * 1.6))));
+        return {
+          w: cols * NODE_W,
+          h: Math.ceil(n / cols) * ROW_H,
+          order: blk.ids,
+          pos: blk.ids.map((id, i) => ({ id, gen: 0, x: NODE_W * ((i % cols) + 0.5), y: PAD / 2 + ROW_H * Math.floor(i / cols) + NODE_R + 6 })),
+        };
+      }
+      const set = new Set(blk.ids);
+      const famRels = rels.filter((r) => TREE_TYPES.has(r.type) && set.has(r.a) && set.has(r.b));
+      const t = treeLayout(blk.ids, famRels, g.circle === "household" ? SELF_ID : undefined, data);
       edges.push(...t.edges);
-      g.memberIds = t.order;
-      g.w = t.width + PAD * 2;
-      g.h = HEADER_H + t.rows * ROW_H;
+      return { w: t.width, h: t.rows * ROW_H, order: t.order, pos: t.positions.map((p) => ({ ...p, x: p.x - PAD, y: p.y - HEADER_H })) };
+    });
+    const maxW = Math.max(NODE_W * 4, ...laid.map((l) => l.w));
+    const GAP = NODE_W * 0.35;
+    let bx = 0;
+    let by = 0;
+    let rowH = 0;
+    let width = 0;
+    const out: Array<{ id: string; x: number; y: number; gen: number }> = [];
+    for (const l of laid) {
+      if (bx > 0 && bx + l.w > maxW) {
+        bx = 0;
+        by += rowH + 16;
+        rowH = 0;
+      }
+      for (const p of l.pos) out.push({ id: p.id, gen: p.gen, x: PAD + bx + p.x, y: HEADER_H + by + p.y });
+      width = Math.max(width, bx + l.w);
+      rowH = Math.max(rowH, l.h);
+      bx += l.w + GAP;
     }
+    local.set(g.id, out);
+    g.memberIds = laid.flatMap((l) => l.order);
+    g.w = width + PAD * 2;
+    g.h = HEADER_H + by + rowH;
   }
 
   // 5) Links between groups (anything not drawn inside a family tree).
@@ -306,7 +408,9 @@ export function buildFamilyLayout(data: Dataset, conns: Map<string, Connection[]
   if (!groups.length) Object.assign(bounds, { minX: 0, minY: 0, maxX: 0, maxY: 0 });
 
   groups.sort((a, b) => CIRCLE_ORDER.indexOf(a.circle) - CIRCLE_ORDER.indexOf(b.circle) || b.memberIds.length - a.memberIds.length || a.title.localeCompare(b.title));
-  return { groups, groupOf, nodes, edges, crossLinks, groupLinks, bounds, partnerId: partner?.id };
+  const homeUnit = hasSelf ? [SELF_ID, ...(partner ? [partner.id] : [])] : [];
+  for (const r of rels) if (r.type === "parent" && homeUnit.includes(r.a) && !homeUnit.includes(r.b) && groupOf.get(r.b) === groupOf.get(SELF_ID)) homeUnit.push(r.b);
+  return { groups, groupOf, nodes, edges, crossLinks, groupLinks, bounds, partnerId: partner?.id, homeUnit };
 }
 
 // ---------------------------------------------------------------------------
@@ -347,7 +451,7 @@ function circleText(circle: Circle, group: RelGroup, partner: Person | undefined
     case "household":
       return "";
     case "shared":
-      return `${cap(GROUP_NOUN[group])} of you & ${p}`;
+      return `${cap(noun)} of you & ${p}`;
     case "mine":
       return `Your ${noun}`;
     case "theirs":
@@ -445,6 +549,11 @@ export function treeLayout(ids: string[], rels: Relationship[], rootHint: string
 
   const x = new Map<string, number>();
   const GAP = NODE_W * 0.25;
+  const birthKey = (u: Unit) => {
+    const blood = u.members.find((m) => parentsOf.get(m)?.length) ?? u.members[0]!;
+    const b = data.people[blood]?.birthday;
+    return b && /^\d{4}/.test(b) ? b : "9999";
+  };
   const avg = (vals: number[]) => (vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : undefined);
   const center = (u: Unit) => avg(u.members.map((m) => x.get(m)!).filter((v) => v !== undefined))!;
 
@@ -457,7 +566,8 @@ export function treeLayout(ids: string[], rels: Relationship[], rootHint: string
       if (k.d === undefined) k.d = x.has(k.u.members[0]!) ? center(k.u) : run + width / 2;
       run += width + GAP;
     }
-    keyed.sort((a, b) => a.d! - b.d! || a.i - b.i);
+    // Siblings share a target; put them in birth order (oldest left).
+    keyed.sort((a, b) => a.d! - b.d! || birthKey(a.u).localeCompare(birthKey(b.u)) || a.i - b.i);
     let cursor = -Infinity;
     const placed: Array<{ u: Unit; left: number; d: number }> = [];
     for (const k of keyed) {
@@ -537,7 +647,6 @@ export function treeLayout(ids: string[], rels: Relationship[], rootHint: string
   }
 
   const displayOrder = [...ids].sort((a, b) => gen.get(a)! - gen.get(b)! || x.get(a)! - x.get(b)!);
-  void data;
   return { positions, edges, width: maxX - minX, rows, order: displayOrder };
 }
 
@@ -608,4 +717,39 @@ function pack(groups: Group[], links: GroupLink[], hasPartner: boolean) {
     g.y = Math.round(bestPos.y);
     placed.push(g);
   }
+}
+
+// ---------------------------------------------------------------------------
+
+/**
+ * Split a family into households: each couple with their kids, single parents
+ * with theirs, and anyone left on their own. Used to break up big family cards.
+ */
+export function splitHouseholds(memberIds: string[], data: Dataset): string[][] {
+  const set = new Set(memberIds);
+  const rels = Object.values(data.relationships).filter((r) => set.has(r.a) && set.has(r.b));
+  const mate = new Map<string, string>();
+  for (const t of ["spouse", "partner"] as const)
+    for (const r of rels)
+      if (r.type === t && !mate.has(r.a) && !mate.has(r.b)) {
+        mate.set(r.a, r.b);
+        mate.set(r.b, r.a);
+      }
+  const kidsOf = new Map<string, string[]>();
+  for (const r of rels) if (r.type === "parent") kidsOf.set(r.a, [...(kidsOf.get(r.a) ?? []), r.b]);
+  const used = new Set<string>();
+  const out: string[][] = [];
+  for (const id of memberIds) {
+    if (used.has(id)) continue;
+    const adults = mate.has(id) ? [id, mate.get(id)!] : [id];
+    // Kids belong with their parents unless they have a spouse/partner of their own.
+    const kids = [...new Set(adults.flatMap((a) => kidsOf.get(a) ?? []))].filter((k) => !mate.has(k) && !used.has(k) && !adults.includes(k));
+    const isKidElsewhere = !mate.has(id) && rels.some((r) => r.type === "parent" && r.b === id);
+    if (isKidElsewhere && !kids.length) continue; // listed with their parents
+    const h = [...adults, ...kids.sort((a, b) => memberIds.indexOf(a) - memberIds.indexOf(b))];
+    h.forEach((m) => used.add(m));
+    out.push(h);
+  }
+  for (const id of memberIds) if (!used.has(id)) out.push([id]);
+  return out;
 }

@@ -6,7 +6,10 @@
 import { isBirthday, isPartialDate } from "./dates";
 import { newPerson, relationshipOp } from "./ops";
 import { REL_DEFS, firstName, type Connection } from "./relationships";
+import { kinWord, kinshipMap } from "./kinship";
 import type { Dataset, Op, Person, RelType, Relationship } from "./types";
+
+const FAMILY_TYPES = new Set<RelType>(["spouse", "partner", "parent", "child", "sibling"]);
 
 export const SELF_ID = "me";
 export const DEFAULT_SELF_NAME = "Me";
@@ -49,14 +52,17 @@ export interface HouseholdRelation {
   text: string;
 }
 
-const CONTEXT_WORD = /^(from|at|through|via|in|since|met)\b/i;
+/** Labels that name a role ("wife", "college friend", "boss") rather than give context ("from yoga", "Vopak"). */
+const ROLE_NOUN =
+  /\b(friends?|bff|wife|husband|spouse|partner|girlfriend|boyfriend|fianc[eé]e?|mom|mother|dad|father|parent|son|daughter|child|kid|sister|brother|sibling|cousin|aunt|uncle|niece|nephew|grand\w*|in-law|step\w*|boss|manager|roommate|neighbou?r|classmate|mentor|mentee|coworker|colleague|teammate|ex|godparent|godmother|godfather|godson|goddaughter)\b/i;
 
-function roleWord(c: Connection, viaSelf: boolean): { word: string; context?: string } {
+function roleWord(c: Connection, viaSelf: boolean, gender?: Person["gender"]): { word: string; context?: string } {
   const label = c.rel.label?.trim();
-  const base = REL_DEFS[c.role].label.toLowerCase();
+  const family = ({ spouse: "spouse", partner: "partner", parent: "parent", child: "child", sibling: "sibling" } as Record<string, string>)[c.role];
+  const base = family ? kinWord(family, gender) : REL_DEFS[c.role].label.toLowerCase();
   if (!label) return { word: base };
   // The user describes their own people in their own words ("wife", "college friend").
-  if (viaSelf && !CONTEXT_WORD.test(label) && label.split(/\s+/).length <= 2) return { word: label.toLowerCase() };
+  if (viaSelf && ROLE_NOUN.test(label) && !/[,;]/.test(label) && label.split(/\s+/).length <= 3) return { word: label.toLowerCase() };
   return { word: base, context: label };
 }
 
@@ -67,9 +73,20 @@ export function householdRelation(
   partner = partnerOf(data, conns),
 ): HouseholdRelation {
   if (personId === SELF_ID) return { side: "self", text: "You" };
+  const person = data.people[personId];
   const mine = (conns.get(personId) ?? []).find((c) => c.person.id === SELF_ID);
   // `mine` is from this person's perspective; flip to "what they are to me".
   const toMe = mine ? (conns.get(SELF_ID) ?? []).find((c) => c.rel.id === mine.rel.id) : undefined;
+  const kin = kinshipMap(data).get(personId);
+  // The user's own word for a direct family link ("wife") beats a neutral term ("spouse").
+  const ownWord = toMe && FAMILY_TYPES.has(toMe.role) && !person?.gender ? roleWord(toMe, true).word : undefined;
+  if (partner && personId === partner.id) return { side: "partner", text: `Your ${ownWord ?? kin?.word ?? (toMe ? roleWord(toMe, true, person?.gender).word : "partner")}` };
+  // Family: "Your dad", "Your sister-in-law", "Your nephew".
+  if (ownWord) return { side: "mine", text: `Your ${ownWord}` };
+  if (kin) {
+    const extra = toMe && !FAMILY_TYPES.has(toMe.role) ? ` · ${roleWord(toMe, true).word}` : "";
+    return { side: toMe || !kin.key.endsWith("InLaw") ? "mine" : "theirs", text: `Your ${kin.word}${extra}` };
+  }
   if (partner && personId === partner.id && toMe) {
     const w = roleWord(toMe, true);
     return { side: "partner", text: `Your ${w.word}` };
@@ -80,22 +97,31 @@ export function householdRelation(
   const pName = partner ? firstName(partner.name) : "";
 
   if (toMe && toPartner) {
-    const a = roleWord(toMe, true);
-    const b = roleWord(toPartner, false);
+    const a = roleWord(toMe, true, person?.gender);
+    const b = roleWord(toPartner, false, person?.gender);
     if (toMe.role === toPartner.role)
       return { side: "shared", text: `${cap(REL_DEFS[toMe.role].label)} of you & ${pName}${a.context ? ` · ${a.context}` : ""}` };
     return { side: "shared", text: `Your ${a.word} · ${pName}'s ${b.word}` };
   }
   if (toMe) {
-    const a = roleWord(toMe, true);
-    return { side: "mine", text: `Your ${a.word}${a.context ? ` · ${a.context}` : ""}` };
+    // Several links ("coworker" + "friend") read as "Your coworker & friend".
+    const all = (conns.get(SELF_ID) ?? []).filter((c) => c.person.id === personId).map((c) => roleWord(c, true, person?.gender));
+    const words = [...new Set(all.map((a) => a.word))];
+    const context = all.find((a) => a.context)?.context;
+    return { side: "mine", text: `Your ${words.join(" & ")}${context ? ` · ${context}` : ""}` };
   }
   if (toPartner) {
-    const b = roleWord(toPartner, false);
+    const b = roleWord(toPartner, false, person?.gender);
     return { side: "theirs", text: `${pName}'s ${b.word}${b.context ? ` · ${b.context}` : ""}` };
   }
   const first = conns.get(personId)?.[0];
-  if (first) return { side: "other", text: `${cap(shortName(first.person))}'s ${REL_DEFS[first.role].label.toLowerCase()}`.replace(/^You's/, "Your") };
+  if (first) {
+    // c.role is the other person's role; describe this person relative to them.
+    const mineRole = REL_DEFS[first.role].inverse;
+    const fam = ({ spouse: "spouse", partner: "partner", parent: "parent", child: "child", sibling: "sibling" } as Record<string, string>)[mineRole];
+    const word = fam ? kinWord(fam, person?.gender) : REL_DEFS[mineRole].label.toLowerCase();
+    return { side: "other", text: `${cap(shortName(first.person))}'s ${word}`.replace(/^You's/, "Your") };
+  }
   if (data.people[personId]?.relationToMe) return { side: "mine", text: `Your ${data.people[personId]!.relationToMe!.toLowerCase()}` };
   return { side: "none", text: "" };
 }

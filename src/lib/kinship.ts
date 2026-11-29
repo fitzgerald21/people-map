@@ -1,0 +1,113 @@
+/**
+ * Family terms relative to the user: "dad", "sister-in-law", "nephew", "cousin"...
+ * Found by walking family links (parent / child / spouse / sibling) out from the
+ * user, up to three steps, and naming the shortest path that has a name.
+ */
+const SELF_ID = "me"; // (not imported from ./self to avoid a cycle)
+import type { Dataset, Person } from "./types";
+
+type Step = "P" | "C" | "S" | "R" | "B"; // parent, child, spouse, partner, sibling (brother/sister)
+
+/** [neutral, female, male] */
+const TERMS: Record<string, [string, string, string]> = {
+  spouse: ["spouse", "wife", "husband"],
+  partner: ["partner", "girlfriend", "boyfriend"],
+  parent: ["parent", "mom", "dad"],
+  child: ["child", "daughter", "son"],
+  sibling: ["sibling", "sister", "brother"],
+  grandparent: ["grandparent", "grandma", "grandpa"],
+  grandchild: ["grandchild", "granddaughter", "grandson"],
+  greatGrandparent: ["great-grandparent", "great-grandma", "great-grandpa"],
+  niblings: ["niece/nephew", "niece", "nephew"],
+  auntUncle: ["aunt/uncle", "aunt", "uncle"],
+  cousin: ["cousin", "cousin", "cousin"],
+  parentInLaw: ["parent-in-law", "mother-in-law", "father-in-law"],
+  siblingInLaw: ["sibling-in-law", "sister-in-law", "brother-in-law"],
+  childInLaw: ["child-in-law", "daughter-in-law", "son-in-law"],
+  stepparent: ["stepparent", "stepmom", "stepdad"],
+  stepchild: ["stepchild", "stepdaughter", "stepson"],
+};
+
+/** Path (from the user to the person) -> term. Earlier entries win among equal lengths. */
+const PATHS: Array<[string, string]> = [
+  ["S", "spouse"],
+  ["R", "partner"],
+  ["P", "parent"],
+  ["C", "child"],
+  ["B", "sibling"],
+  ["PC", "sibling"],
+  ["PP", "grandparent"],
+  ["CC", "grandchild"],
+  ["SP", "parentInLaw"],
+  ["SB", "siblingInLaw"],
+  ["BS", "siblingInLaw"],
+  ["CS", "childInLaw"],
+  ["BC", "niblings"],
+  ["PB", "auntUncle"],
+  ["PS", "stepparent"],
+  ["SC", "stepchild"],
+  ["PPP", "greatGrandparent"],
+  ["PCS", "siblingInLaw"],
+  ["SPC", "siblingInLaw"],
+  ["PCC", "niblings"],
+  ["SBC", "niblings"],
+  ["BSC", "niblings"],
+  ["PPC", "auntUncle"],
+  ["PBS", "auntUncle"],
+  ["PBC", "cousin"],
+];
+const PATH_RANK = new Map(PATHS.map(([p, t], i) => [p, { term: t, rank: i }]));
+
+export interface Kin {
+  /** key into TERMS, e.g. "siblingInLaw" */
+  key: string;
+  /** gendered when known: "sister-in-law" */
+  word: string;
+}
+
+export function kinWord(key: string, gender: Person["gender"]): string {
+  const t = TERMS[key]!;
+  return gender === "female" ? t[1] : gender === "male" ? t[2] : t[0];
+}
+
+let cache: { people: unknown; rels: unknown; value: Map<string, Kin> } | undefined;
+
+export function kinshipMap(data: Pick<Dataset, "people" | "relationships">): Map<string, Kin> {
+  if (cache && cache.people === data.people && cache.rels === data.relationships) return cache.value;
+  const adj = new Map<string, Array<[string, Step]>>();
+  const add = (a: string, b: string, s: Step) => adj.set(a, [...(adj.get(a) ?? []), [b, s]]);
+  for (const r of Object.values(data.relationships)) {
+    if (!data.people[r.a] || !data.people[r.b]) continue;
+    if (r.type === "parent") {
+      add(r.b, r.a, "P"); // from the child, a is a parent
+      add(r.a, r.b, "C");
+    } else if (r.type === "spouse" || r.type === "partner") {
+      const s: Step = r.type === "spouse" ? "S" : "R";
+      add(r.a, r.b, s);
+      add(r.b, r.a, s);
+    } else if (r.type === "sibling") {
+      add(r.a, r.b, "B");
+      add(r.b, r.a, "B");
+    }
+  }
+  const best = new Map<string, { term: string; len: number; rank: number }>();
+  const walk = (node: string, path: string, seen: Set<string>) => {
+    if (path) {
+      const hit = PATH_RANK.get(path);
+      const cur = best.get(node);
+      if (hit && (!cur || path.length < cur.len || (path.length === cur.len && hit.rank < cur.rank))) best.set(node, { term: hit.term, len: path.length, rank: hit.rank });
+    }
+    if (path.length >= 3) return;
+    for (const [next, s] of adj.get(node) ?? []) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      walk(next, path + s, seen);
+      seen.delete(next);
+    }
+  };
+  if (data.people[SELF_ID]) walk(SELF_ID, "", new Set([SELF_ID]));
+  const value = new Map<string, Kin>();
+  for (const [id, b] of best) value.set(id, { key: b.term, word: kinWord(b.term, data.people[id]?.gender) });
+  cache = { people: data.people, rels: data.relationships, value };
+  return value;
+}

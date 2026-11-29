@@ -9,6 +9,15 @@ function readOrganize(): OrganizeMode {
   }
 }
 
+function readMapView(): OrganizeMode {
+  try {
+    const v = localStorage.getItem("pm:map-view");
+    return v === "family" || v === "groups" ? v : "close";
+  } catch {
+    return "close";
+  }
+}
+
 interface UIState {
   personForm: { open: boolean; personId?: string; initialName?: string; onCreated?: (id: string) => void };
   paletteOpen: boolean;
@@ -18,6 +27,9 @@ interface UIState {
   /** How the map and list are organized: family trees or groups (tags). */
   organize: OrganizeMode;
   setOrganize(m: OrganizeMode): void;
+  /** Map view: close circle (default), all families, or groups. */
+  mapView: OrganizeMode;
+  setMapView(m: OrganizeMode): void;
 }
 
 export const useUI = create<UIState>((set) => ({
@@ -27,6 +39,15 @@ export const useUI = create<UIState>((set) => ({
   closePersonForm: () => set({ personForm: { open: false } }),
   setPalette: (paletteOpen) => set({ paletteOpen }),
   organize: readOrganize(),
+  mapView: readMapView(),
+  setMapView: (mapView) => {
+    try {
+      localStorage.setItem("pm:map-view", mapView);
+    } catch {
+      /* ignore */
+    }
+    set({ mapView });
+  },
   setOrganize: (organize) => {
     try {
       localStorage.setItem("pm:organize", organize);

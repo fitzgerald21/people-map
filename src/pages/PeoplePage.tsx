@@ -5,12 +5,9 @@ import { Avatar } from "../components/Avatar";
 import { TagChip, useAllTags } from "../components/TagInput";
 import { useUI } from "../components/uiStore";
 import { useConnectionIndex, useData, useFamilyLayout, useSearchIndex } from "../data/store";
-import { ageFromBirthday } from "../lib/dates";
-import type { Group } from "../lib/familyLayout";
+import { splitHouseholds, type Group } from "../lib/familyLayout";
 import { describeConnections, firstName, type Connection } from "../lib/relationships";
-import { DEFAULT_SELF_NAME, SELF_ID, householdRelation, partnerOf } from "../lib/self";
-
-const layoutPartner = (d: Parameters<typeof partnerOf>[0]) => partnerOf(d)?.id;
+import { DEFAULT_SELF_NAME, SELF_ID, householdRelation } from "../lib/self";
 import { CIRCLE_COLORS } from "./MapPage";
 import { search } from "../lib/search";
 import type { Person } from "../lib/types";
@@ -197,8 +194,8 @@ function PeopleList({ activeId }: { activeId?: string }) {
 
 const FAMILY_ROLES = new Set(["spouse", "partner", "parent", "child", "sibling"]);
 
-/** "Married to Daniel", "Child of Sam & Daniel · 2" — someone's place inside their family card. */
-function familyRole(p: Person, members: Set<string>, conns: Connection[] | undefined): string {
+/** "Married to Daniel", "Child of Sam & Daniel" — someone's place inside their family card. */
+function familyRole(members: Set<string>, conns: Connection[] | undefined): string {
   const inFam = (conns ?? []).filter((c) => members.has(c.person.id) && FAMILY_ROLES.has(c.role));
   const names = (cs: Connection[]) => cs.map((c) => (c.person.id === SELF_ID ? "you" : firstName(c.person.name))).join(" & ");
   const spouse = inFam.filter((c) => c.role === "spouse");
@@ -206,9 +203,7 @@ function familyRole(p: Person, members: Set<string>, conns: Connection[] | undef
   const parents = inFam.filter((c) => c.role === "parent");
   const kids = inFam.filter((c) => c.role === "child");
   const sibs = inFam.filter((c) => c.role === "sibling");
-  const age = ageFromBirthday(p.birthday);
-  const ageText = age !== undefined ? (age < 2 ? `${age === 0 ? "baby" : "1 yr"}` : `${age}`) : p.facts.find((f) => /^age$/i.test(f.label))?.value;
-  if (parents.length && !spouse.length && !partner.length) return [`Child of ${names(parents)}`, ageText].filter(Boolean).join(" · ");
+  if (parents.length && !spouse.length && !partner.length) return `Child of ${names(parents)}`;
   if (spouse.length) return `Married to ${names(spouse)}`;
   if (partner.length) return `Partner of ${names(partner)}`;
   if (kids.length) return `Parent of ${names(kids)}`;
@@ -216,22 +211,78 @@ function familyRole(p: Person, members: Set<string>, conns: Connection[] | undef
   return "";
 }
 
+/** "8 mo", "5 yrs", or a saved Age fact ("about 18 months"); kids only. */
+function ageLabel(p: Person, now = new Date()): string | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(p.birthday ?? "");
+  if (m) {
+    const months = (now.getFullYear() - +m[1]!) * 12 + (now.getMonth() + 1 - +m[2]!) - (now.getDate() < +m[3]! ? 1 : 0);
+    if (months < 0) return undefined;
+    if (months < 24) return months === 0 ? "newborn" : `${months} mo`;
+    const years = Math.floor(months / 12);
+    return years < 18 ? `${years} yrs` : undefined;
+  }
+  return p.facts.find((f) => /^age$/i.test(f.label))?.value;
+}
+
 function GroupCard({ g, activeId, tag }: { g: Group; activeId?: string; tag: string | null }) {
   const data = useData();
   const conns = useConnectionIndex();
   const openPersonForm = useUI((s) => s.openPersonForm);
-  const partnerId = layoutPartner(data);
-  // Your own family card starts with you and your spouse/partner.
-  const ordered = g.circle === "household" ? [...g.memberIds].sort((a, b) => rank(a) - rank(b)) : g.memberIds;
-  function rank(id: string) {
-    return id === SELF_ID ? 0 : id === partnerId ? 1 : 2 + g.memberIds.indexOf(id);
-  }
-  const members = ordered.map((id) => data.people[id]).filter((p): p is Person => !!p && (!tag || p.tags.includes(tag) || p.id === SELF_ID));
-  if (!members.length || (tag && members.every((m) => m.id === SELF_ID))) return null;
+  const show = (id: string) => {
+    const p = data.people[id];
+    return !!p && (!tag || p.tags.includes(tag) || p.id === SELF_ID);
+  };
+  // Break the card into households (couple + kids), your own first.
+  const order = (ids: string[]) => g.memberIds.filter((id) => ids.includes(id));
+  let parts = g.blocks.flatMap((b) => (b.tree ? splitHouseholds(order(b.ids), data) : b.ids.map((id) => [id])));
+  if (g.circle === "household")
+    parts = [...parts.filter((h) => h.includes(SELF_ID)).map((h) => [SELF_ID, ...h.filter((x) => x !== SELF_ID)]), ...parts.filter((h) => !h.includes(SELF_ID))];
+  parts = parts.map((h) => h.filter(show)).filter((h) => h.length);
+  const total = parts.reduce((n, h) => n + h.length, 0);
+  if (!total || (tag && parts.flat().every((id) => id === SELF_ID))) return null;
+  const multi = parts.filter((h) => h.length > 1).length;
+  const headers = multi >= 2 || (g.kind === "bucket" && multi >= 1);
   const memberSet = new Set(g.memberIds);
   const color = CIRCLE_COLORS[g.circle];
+
+  const isMate = (a: string, b: string) =>
+    Object.values(data.relationships).some((r) => (r.type === "spouse" || r.type === "partner") && ((r.a === a && r.b === b) || (r.a === b && r.b === a)));
+  const nameOf = (id: string) => (id === SELF_ID ? "You" : firstName(data.people[id]!.name));
+  const householdTitle = (h: string[]) => {
+    if (h.length > 1 && isMate(h[0]!, h[1]!)) return `${nameOf(h[0]!)} & ${nameOf(h[1]!)}`;
+    return h.length > 1 ? `${nameOf(h[0]!)}'s family`.replace("You's", "Your") : "";
+  };
+
+  const row = (id: string, withHeader: boolean) => {
+    const p = data.people[id]!;
+    if (p.id === SELF_ID) {
+      const unnamed = p.name === DEFAULT_SELF_NAME;
+      return (
+        <div key={p.id} className="flex items-center gap-1">
+          <Row p={{ ...p, name: unnamed ? "You" : `${p.name} (you)` }} active={p.id === activeId} sub={unnamed || withHeader ? "" : familyRole(memberSet, conns.get(p.id))} />
+          {unnamed && (
+            <button className="btn-ghost shrink-0 px-2 py-1 text-xs text-brand-600 dark:text-brand-400" onClick={() => openPersonForm({ personId: SELF_ID })}>
+              Add your name
+            </button>
+          )}
+        </div>
+      );
+    }
+    const rel = householdRelation(p.id, data, conns);
+    const age = ageLabel(p);
+    let main = rel.text;
+    if (!withHeader && g.kind === "family") {
+      const fam = familyRole(memberSet, conns.get(p.id));
+      // "Child of Sam & Daniel" reads better than "Sam's child"; skip roles that just repeat "Your daughter".
+      if (rel.side === "other" || rel.side === "none") main = fam || main;
+      else if (fam && !/\byou\b/.test(fam)) main = `${main} · ${fam}`;
+    }
+    const sub = [main, age].filter(Boolean).join(" · ") || [p.occupation, p.location].filter(Boolean).join(" · ");
+    return <Row key={p.id} p={p} active={p.id === activeId} sub={sub} />;
+  };
+
   return (
-    <section className="card overflow-hidden" style={{ contentVisibility: "auto", containIntrinsicSize: `0 ${60 + members.length * 52}px` }}>
+    <section className="card overflow-hidden" style={{ contentVisibility: "auto", containIntrinsicSize: `0 ${60 + total * 52}px` }}>
       <div className="flex items-baseline gap-2 border-b border-zinc-100 px-3 py-2 dark:border-zinc-800" style={{ boxShadow: `inset 3px 0 0 ${color}` }}>
         <h3 className="truncate text-sm font-semibold">{g.title}</h3>
         {g.subtitle && (
@@ -239,28 +290,17 @@ function GroupCard({ g, activeId, tag }: { g: Group; activeId?: string; tag: str
             {g.subtitle}
           </span>
         )}
-        <span className="ml-auto shrink-0 text-xs text-zinc-400">{members.length}</span>
+        <span className="ml-auto shrink-0 text-xs text-zinc-400">{total}</span>
       </div>
       <div className="p-1">
-        {members.map((p) => {
-          if (p.id === SELF_ID) {
-            const unnamed = p.name === DEFAULT_SELF_NAME;
-            return (
-              <div key={p.id} className="flex items-center gap-1">
-                <Row p={{ ...p, name: unnamed ? "You" : `${p.name} (you)` }} active={p.id === activeId} sub={unnamed ? "" : familyRole(p, memberSet, conns.get(p.id))} />
-                {unnamed && (
-                  <button className="btn-ghost shrink-0 px-2 py-1 text-xs text-brand-600 dark:text-brand-400" onClick={() => openPersonForm({ personId: SELF_ID })}>
-                    Add your name
-                  </button>
-                )}
-              </div>
-            );
-          }
-          const rel = householdRelation(p.id, data, conns);
-          const fam = g.kind === "family" ? familyRole(p, memberSet, conns.get(p.id)) : "";
-          const relText = rel.side === "other" || rel.side === "none" ? "" : rel.text;
-          const sub = [relText, fam].filter(Boolean).join(" · ") || [p.occupation, p.location].filter(Boolean).join(" · ");
-          return <Row key={p.id} p={p} active={p.id === activeId} sub={sub} />;
+        {parts.map((h, i) => {
+          const title = headers && h.length > 1 ? householdTitle(h) : "";
+          return (
+            <div key={h[0]} className={cx(title && i > 0 && "mt-1 border-t border-zinc-100 pt-1 dark:border-zinc-800")}>
+              {title && <div className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-semibold tracking-wide text-zinc-400 uppercase">{title}</div>}
+              {h.map((id) => row(id, !!title))}
+            </div>
+          );
         })}
       </div>
     </section>

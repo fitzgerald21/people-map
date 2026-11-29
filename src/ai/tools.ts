@@ -7,6 +7,7 @@ import { applyOps, deletePersonOps, mergePeopleOps, newNote, newPerson, relation
 import { REL_DEFS, REL_TYPES, buildConnectionIndex, isRelType, sameRelationship } from "../lib/relationships";
 import { buildSearchIndex, search } from "../lib/search";
 import type { Dataset, Fact, Op, Person, RelType } from "../lib/types";
+import { kinshipMap } from "../lib/kinship";
 import { SELF_ID, displayName } from "../lib/self";
 import { clean, newId, uniq } from "../lib/util";
 
@@ -19,6 +20,11 @@ export interface ToolDef {
 const PERSON_FIELDS = {
   name: { type: "string", description: "Full name if known, otherwise first name." },
   nickname: { type: "string" },
+  gender: {
+    type: "string",
+    enum: ["female", "male"],
+    description: "Only when the user's words make it clear (wife, daughter, brother, mom, he/she). Used for labels like sister-in-law or nephew.",
+  },
   occupation: { type: "string", description: "Job title or what they do, e.g. 'Nurse', 'Software engineer'." },
   company: { type: "string" },
   location: { type: "string", description: "City / area they live in." },
@@ -205,6 +211,7 @@ const asStrArr = (x: unknown): string[] =>
 const FIELD_MAP: Record<string, keyof Person> = {
   name: "name",
   nickname: "nickname",
+  gender: "gender",
   occupation: "occupation",
   company: "company",
   location: "location",
@@ -289,6 +296,10 @@ export function saveChanges(data: Dataset, input: Obj, _now = new Date()): ToolO
     for (const [key, field] of Object.entries(FIELD_MAP)) {
       let v = clean(p[key]);
       if (v === undefined) continue;
+      if (field === "gender") {
+        v = v.toLowerCase();
+        if (v !== "female" && v !== "male") continue;
+      }
       if (field === "birthday") {
         const b = normalizeBirthday(v);
         if (!b) {
@@ -551,6 +562,7 @@ function getPeople(data: Dataset, input: Obj) {
         name: p.name,
         ...(p.id === SELF_ID ? { is_user: true } : {}),
         nickname: p.nickname,
+        gender: p.gender,
         ...(p.relationToMe ? { relation_to_me: p.relationToMe } : {}),
         occupation: p.occupation,
         company: p.company,
@@ -595,6 +607,9 @@ export function personLine(
 ): string {
   const parts: string[] = [];
   if (p.id === SELF_ID) parts.push("THE USER");
+  const kin = kinshipMap(data).get(p.id);
+  if (kin) parts.push(`user's ${kin.word}`);
+  if (p.gender) parts.push(p.gender);
   if (p.nickname) parts.push(`aka ${p.nickname}`);
   if (p.relationToMe) parts.push(`your ${p.relationToMe.toLowerCase()}`);
   const job = [p.occupation, p.company && `@ ${p.company}`].filter(Boolean).join(" ");
