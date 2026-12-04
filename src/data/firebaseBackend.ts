@@ -25,7 +25,7 @@ export class FirebaseBackend implements Backend {
   private data: Dataset = { people: {}, relationships: {}, notes: {} };
   onWriteError?: (err: Error) => void;
 
-  constructor(private uid: string) {}
+  constructor(readonly uid: string) {}
 
   private async getDb() {
     this.db ??= (await getFirebase()).db;
@@ -99,5 +99,39 @@ export class FirebaseBackend implements Backend {
         this.onWriteError?.(err);
       });
     }
+  }
+
+  /**
+   * Like commit, but resolves only once the server has accepted the writes. A rejected batch is
+   * retried one doc at a time so a single bad doc can't sink the rest. Returns the ops that failed.
+   */
+  async save(ops: Op[]): Promise<Op[]> {
+    const db = await this.getDb();
+    const write = (chunk: Op[]) => {
+      const batch = writeBatch(db);
+      for (const op of chunk) {
+        const ref = doc(db, "users", this.uid, op.collection, op.type === "put" ? op.doc.id : op.id);
+        if (op.type === "put") batch.set(ref, op.doc);
+        else batch.delete(ref);
+      }
+      return batch.commit();
+    };
+    const failed: Op[] = [];
+    for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
+      const chunk = ops.slice(i, i + BATCH_LIMIT);
+      try {
+        await write(chunk);
+      } catch {
+        for (const op of chunk) {
+          try {
+            await write([op]);
+          } catch (err) {
+            console.error("Firestore write failed", op, err);
+            failed.push(op);
+          }
+        }
+      }
+    }
+    return failed;
   }
 }

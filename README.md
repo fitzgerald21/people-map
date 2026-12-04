@@ -58,44 +58,41 @@ Every push to `main` builds and deploys the app to GitHub Pages (`.github/workfl
 
 ## Setting up Firebase
 
-1. Create a Firebase project. Enable **Authentication** (Google and/or Email/Password providers) and **Cloud Firestore**.
-2. Add a Web app in *Project settings*, then copy its config into `.env.local`:
+People Map lives in the shared **`come-back-fitz21`** Firebase project, with Come back, Little Bites, One Line a Day, Recipe Book and Brain Dump. It has its own web app registration ("People Map"), so it has its own config.
 
-   ```bash
-   cp .env.example .env.local   # fill in the VITE_FIREBASE_* values
-   ```
+- **Firestore has one ruleset per project, shared by every app in it.** `firestore.rules` is kept **identical** in all six repos (come-back, Little Bites, One Line a Day, Recipe App, To Do List and this one), so deploying from any of them is safe. If you edit it here, copy it to the others.
+- **Only fitzgeraldryan21@gmail.com can use People Map data** (`users/{uid}/people`, `relationships` and `notes`). To add someone, edit `isPeopleMap` in `firestore.rules`, copy the file to the other repos and redeploy.
+- **No Firebase Hosting.** The project's one Hosting site belongs to One Line a Day, so `firebase.json` here has no `hosting` section and People Map stays on GitHub Pages. Never add one back: deploying it would replace One Line a Day.
+- **The AI proxy deploys as its own codebase (`people-map`)**, so `npm run deploy` (`firestore:rules,functions:people-map`) never touches anything else in the project.
+- Authorized domains (Authentication → Settings) already include `fitzgerald21.github.io`.
 
-3. Point the CLI at your project:
+### Local setup
 
-   ```bash
-   npm i -g firebase-tools
-   firebase login
-   firebase use --add            # writes .firebaserc
-   ```
+`.env.local` (git-ignored) holds the web app config. To recreate it, copy `.env.example` and fill it from `firebase apps:sdkconfig WEB 1:819440729074:web:8315ac7674f921f77f896b`. The values are not secrets.
 
-4. Deploy the security rules, the hosting site and the AI proxy function:
+### Deploying the rules and the AI proxy
 
-   ```bash
-   firebase functions:secrets:set ANTHROPIC_API_KEY     # set whichever you use
-   firebase functions:secrets:set OPENROUTER_API_KEY
-   firebase functions:secrets:set DEEPINFRA_API_KEY
-   firebase functions:secrets:set GROQ_API_KEY
-   firebase functions:secrets:set ASSEMBLYAI_API_KEY   # live voice (the server only hands out short-lived tokens)
-   npm run deploy
-   ```
+```bash
+# API keys for whichever providers you use (stored in Secret Manager)
+firebase functions:secrets:set ANTHROPIC_API_KEY
+firebase functions:secrets:set OPENROUTER_API_KEY
+firebase functions:secrets:set DEEPINFRA_API_KEY
+firebase functions:secrets:set GROQ_API_KEY
+firebase functions:secrets:set ASSEMBLYAI_API_KEY   # live voice (the server only hands out short-lived tokens)
 
-   Cloud Functions need the Blaze (pay-as-you-go) plan. If you don't want the proxy, set `VITE_AI_PROXY=false`, skip the secrets, and deploy with `firebase deploy --only hosting,firestore`. Each user then enters their own keys on their device.
+# Only your account may spend the keys (functions/.env is deployed with the function)
+echo "ALLOWED_EMAILS=fitzgeraldryan21@gmail.com" > functions/.env
 
-5. **Restrict who can use your AI keys** (recommended). Anyone who can sign in to your app could otherwise use the proxy:
+npm run deploy
+```
 
-   ```bash
-   # functions/.env (deployed with the function)
-   ALLOWED_EMAILS=you@example.com,partner@example.com
-   ```
+Every secret the function declares must exist before the first deploy. Set any you don't use to a placeholder such as `unused`.
 
-   Also consider turning off sign-ups you don't need in Firebase Authentication settings.
+### GitHub Pages
 
-Once Firebase is configured the app asks you to sign in. Data is stored at `users/{uid}/{people|relationships|notes}` and only that user can read or write it (see `firestore.rules`). If you used the app locally before turning on sync, **Settings → Sync** offers to import that local data into your account. You can still choose "This device only".
+To turn on sign-in and sync on the live site, add the six `VITE_FIREBASE_*` values from `.env.local` as repository **variables** (Settings → Secrets and variables → Actions → Variables). Once the proxy is deployed, also add `VITE_AI_PROXY_URL=https://us-central1-come-back-fitz21.cloudfunctions.net/ai`.
+
+Once Firebase is configured the app asks you to sign in. The first time you sign in on a device that has data saved from on-device mode, the app copies it into your account automatically and tells you when the server has confirmed every item. It never overwrites a newer edit already in the account, and it never removes the copy on the device, which stays as a backup. **Settings → Sync** shows when that happened and can copy it again. You can still choose "This device only".
 
 ### API keys: server vs device
 
@@ -104,7 +101,7 @@ With Firebase configured, **Settings → AI assistant** has two modes:
 - **Server (Firebase)** (default): requests go to the `ai` Cloud Function, which checks your Firebase ID token, applies the email allowlist and a rate limit, and forwards to an allowlisted provider endpoint with the key from Secret Manager. Keys never reach the browser.
 - **My own key**: keys are stored in this browser's `localStorage` and sent directly to the provider.
 
-The proxy is reached through the Hosting rewrite at `/api/ai`. Hosting limits proxied requests to 60 seconds. If you ever hit that, set `VITE_AI_PROXY_URL` to the function's direct URL (`https://us-central1-<project>.cloudfunctions.net/ai`). The function allows cross-origin requests and is still protected by the token check.
+The app calls the function at its direct URL, set by `VITE_AI_PROXY_URL` (`https://us-central1-come-back-fitz21.cloudfunctions.net/ai`). The function allows cross-origin requests and is still protected by the token check.
 
 ### Local emulators
 
@@ -136,7 +133,7 @@ src/
   pages/       People, Person, Map, Timeline, Assistant, Settings, Sign-in
 functions/     Cloud Function AI proxy (keys in Secret Manager)
 firestore.rules
-firebase.json  hosting (SPA + /api/ai rewrite + caching headers), emulators
+firebase.json  rules, the AI proxy function (codebase people-map), emulators
 ```
 
 ## Scripts
@@ -147,7 +144,7 @@ firebase.json  hosting (SPA + /api/ai rewrite + caching headers), emulators
 | `npm test` | Unit tests (tools, relationships, search, undo, dates) |
 | `npm run typecheck` | TypeScript |
 | `npm run build` | Production build (with PWA service worker) |
-| `npm run deploy` | Build and `firebase deploy` |
+| `npm run deploy` | Deploy the shared Firestore rules and the AI proxy function |
 
 ## Privacy
 

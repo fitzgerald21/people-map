@@ -13,6 +13,10 @@ export interface Backend {
    * One-time migrations wait for this so a stale cache can't overwrite real data.
    */
   readonly synced: boolean;
+  /** Firestore only: writes that resolve once the server accepts them. Returns the ops that failed. */
+  save?(ops: Op[]): Promise<Op[]>;
+  /** Firestore only: the signed-in user. */
+  readonly uid?: string;
   /** Optional: release resources. */
   dispose?(): void;
 }

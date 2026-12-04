@@ -6,6 +6,7 @@ import { buildSearchIndex, type SearchIndex } from "../lib/search";
 import { buildFamilyLayout, type FamilyLayout, type OrganizeMode } from "../lib/familyLayout";
 import { emptyDataset, type Dataset, type Op } from "../lib/types";
 import type { Backend } from "./backend";
+import { importLocal, needsImport } from "./importLocal";
 import { toast } from "../components/toastStore";
 
 interface DataState extends Dataset {
@@ -27,6 +28,19 @@ export const useData = create<DataState>((set, get) => ({
     const unsub = backend.subscribe(
       (d) => {
         set({ people: d.people, relationships: d.relationships, notes: d.notes, ready: true });
+        // First sign-in on a device with on-device data: copy it into the account before any
+        // fix-ups, so the auto-created "You" doesn't stand in for the real one.
+        if (backend.synced && !migrating && get().backend === backend && needsImport(backend)) {
+          migrating = true;
+          void importLocal(backend, d).finally(() => {
+            migrating = false;
+            if (get().backend === backend) {
+              const ops = migrationOps(getData());
+              if (ops.length) get().commit(ops);
+            }
+          });
+          return;
+        }
         // Idempotent fix-ups (create "You", convert legacy fields). Only against confirmed data.
         if (backend.synced && !migrating && get().backend === backend) {
           const ops = migrationOps(d);

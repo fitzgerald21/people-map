@@ -3,7 +3,9 @@ import { daysUntilBirthday, formatPartialDate, isUpcoming, normalizeBirthday, ag
 import { applyOps, deletePersonOps, newNote, newPerson, relationshipOp } from "./ops";
 import { buildConnectionIndex, canonicalize, describeConnections } from "./relationships";
 import { buildSearchIndex, search } from "./search";
-import { emptyDataset } from "./types";
+import { planImport } from "./importPlan";
+import { DEFAULT_SELF_NAME, SELF_ID } from "./self";
+import { emptyDataset, type Op, type Person } from "./types";
 
 describe("relationships", () => {
   it("canonicalizes directed and symmetric types", () => {
@@ -81,5 +83,38 @@ describe("dates", () => {
     expect(daysUntilBirthday("--11-30", now)).toBe(1);
     expect(daysUntilBirthday("--11-29", now)).toBe(0);
     expect(ageFromBirthday("1990-12-01", now)).toBe(35);
+  });
+});
+
+describe("planImport", () => {
+  const put = (doc: Person): Op => ({ type: "put", collection: "people", doc });
+
+  it("copies everything into an empty account, replacing the auto-created Me", () => {
+    const sam = newPerson("Sam");
+    const me: Person = { ...newPerson("Ryan", { isSelf: true }), id: SELF_ID, updatedAt: 1 };
+    const local = applyOps(emptyDataset(), [put(sam), put(me), { type: "put", collection: "notes", doc: newNote([sam.id], "Likes tea") }]);
+    const cloud = applyOps(emptyDataset(), [put({ ...newPerson(DEFAULT_SELF_NAME, { isSelf: true }), id: SELF_ID })]);
+    const ops = planImport(local, cloud);
+    expect(ops).toHaveLength(3);
+    expect(ops.find((o) => o.type === "put" && o.doc.id === SELF_ID)).toMatchObject({ doc: { name: "Ryan" } });
+  });
+
+  it("keeps a newer edit already in the account", () => {
+    const old = { ...newPerson("Sam"), updatedAt: 1 };
+    const local = applyOps(emptyDataset(), [put(old)]);
+    const cloud = applyOps(emptyDataset(), [put({ ...old, name: "Samantha", updatedAt: 2 })]);
+    expect(planImport(local, cloud)).toEqual([]);
+  });
+
+  it("never lets an untouched Me overwrite the real one", () => {
+    const placeholder = { ...newPerson(DEFAULT_SELF_NAME, { isSelf: true }), id: SELF_ID, updatedAt: 9 };
+    const real = { ...newPerson("Ryan", { isSelf: true }), id: SELF_ID, updatedAt: 1 };
+    expect(planImport(applyOps(emptyDataset(), [put(placeholder)]), applyOps(emptyDataset(), [put(real)]))).toEqual([]);
+  });
+
+  it("fills in fields the rules require", () => {
+    const sam = { ...newPerson("Sam"), tags: undefined } as unknown as Person;
+    const [op] = planImport(applyOps(emptyDataset(), [put(sam)]), emptyDataset());
+    expect(op).toMatchObject({ doc: { tags: [], facts: [] } });
   });
 });

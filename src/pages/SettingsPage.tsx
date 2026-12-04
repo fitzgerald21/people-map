@@ -15,7 +15,9 @@ import { confirmDialog } from "../components/Modal";
 import { toast } from "../components/toastStore";
 import { applyTheme, getTheme, type Theme } from "../components/uiStore";
 import { isFirebaseConfigured, signOut } from "../data/firebase";
-import { LOCAL_KEY, readLocalData } from "../data/localBackend";
+import { importedAt, importLocal } from "../data/importLocal";
+import { readLocalData } from "../data/localBackend";
+import { datasetToOps } from "../lib/importPlan";
 import { loadSampleData } from "../data/sample";
 import { useSession } from "../data/session";
 import { getData, useData } from "../data/store";
@@ -335,12 +337,16 @@ function SyncSection() {
   const backend = useData((s) => s.backend);
   const [localCount] = useState(() => Object.keys(readLocalData().people).length);
 
-  const importLocal = () => {
-    const local = readLocalData();
-    const ops = datasetToOps(local);
-    useData.getState().commit(ops);
-    toast(`Imported ${plural(Object.keys(local.people).length, "person", "people")} from this device`, { tone: "success" });
-    if (confirmDialog("Imported! Remove the copy stored in this browser?")) localStorage.removeItem(LOCAL_KEY);
+  const [busy, setBusy] = useState(false);
+  const [savedAt, setSavedAt] = useState(() => (user ? importedAt(user.uid) : undefined));
+
+  const saveLocal = () => {
+    if (!backend || !user) return;
+    setBusy(true);
+    void importLocal(backend, getData()).finally(() => {
+      setBusy(false);
+      setSavedAt(importedAt(user.uid));
+    });
   };
 
   return (
@@ -378,10 +384,12 @@ function SyncSection() {
           {mode === "firebase" && backend?.kind === "firebase" && localCount > 0 && (
             <div className="rounded-xl border border-dashed border-zinc-300 p-3 text-sm dark:border-zinc-700">
               <p className="mb-2">
-                This browser has {plural(localCount, "person", "people")} saved locally from before you turned on sync.
+                {savedAt
+                  ? `The ${plural(localCount, "person", "people")} saved on this device before you turned on sync were copied to your account on ${new Date(savedAt).toLocaleDateString()}. The copy on this device is kept as a backup.`
+                  : `This browser has ${plural(localCount, "person", "people")} saved on this device from before you turned on sync.`}
               </p>
-              <button className="btn-primary" onClick={importLocal}>
-                <Upload className="size-4" /> Import them into my account
+              <button className={savedAt ? "btn-secondary" : "btn-primary"} onClick={saveLocal} disabled={busy}>
+                {busy ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />} {savedAt ? "Copy them again" : "Save them to my account"}
               </button>
             </div>
           )}
@@ -393,14 +401,6 @@ function SyncSection() {
       )}
     </Card>
   );
-}
-
-function datasetToOps(d: Partial<Dataset>): Op[] {
-  const ops: Op[] = [];
-  for (const doc of Object.values(d.people ?? {})) if (doc?.id && doc.name) ops.push({ type: "put", collection: "people", doc: { ...doc, tags: doc.tags ?? [], facts: doc.facts ?? [] } });
-  for (const doc of Object.values(d.relationships ?? {})) if (doc?.id && doc.a && doc.b && doc.type) ops.push({ type: "put", collection: "relationships", doc });
-  for (const doc of Object.values(d.notes ?? {})) if (doc?.id && doc.body && Array.isArray(doc.personIds)) ops.push({ type: "put", collection: "notes", doc: { ...doc, kind: doc.kind ?? "note" } });
-  return ops;
 }
 
 function DataSection() {

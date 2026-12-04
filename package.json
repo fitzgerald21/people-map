@@ -12,8 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "emulators": "firebase emulators:start",
-    "deploy": "npm run build && firebase deploy",
-    "deploy:hosting": "npm run build && firebase deploy --only hosting",
+    "deploy": "firebase deploy --only firestore:rules,functions:people-map",
     "deploy:rules": "firebase deploy --only firestore:rules"
   },
   "engines": {
