@@ -3,10 +3,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { listModels } from "../ai/providers";
 import {
   ANTHROPIC_MODELS,
+  LIVE_MODELS,
   PROVIDERS,
   proxyAvailable,
   useAISettings,
   type Effort,
+  type LiveModel,
   type Provider,
 } from "../ai/settings";
 import { confirmDialog } from "../components/Modal";
@@ -265,9 +267,19 @@ function VoiceSection() {
           </div>
           <KeyInput value={s.keys.assemblyai ?? ""} onChange={(v) => s.setKey("assemblyai", v)} placeholder="Your AssemblyAI key" />
           <p className="mt-1.5 text-xs text-zinc-500">
-            Uses AssemblyAI's STT 3.7 Realtime Agent model. The key stays on this device; it's only used to get a short-lived pass for each recording.
+            The key stays on this device; it's only used to get a short-lived pass for each recording.
             {s.keySource === "proxy" && " Leave it empty to use the server's key."}
           </p>
+          <label className="mt-3 block">
+            <span className="label">Model</span>
+            <select className="input" value={s.liveModel} onChange={(e) => s.set({ liveModel: e.target.value as LiveModel })}>
+              {LIVE_MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       ) : s.keySource === "device" ? (
         <div>

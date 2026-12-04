@@ -8,6 +8,13 @@ export type Effort = "low" | "medium" | "high";
 /** Voice: AssemblyAI streams words as you talk; Groq (Whisper) transcribes when you stop. */
 export type VoiceEngine = "assemblyai" | "groq";
 
+/** AssemblyAI streaming models. */
+export const LIVE_MODELS = [
+  { id: "assemblyai-stt-3-7-realtime-agent", label: "STT 3.7 Realtime Agent (default: most accurate)" },
+  { id: "assemblyai-stt-3-7-realtime", label: "STT 3.7 Realtime (cheaper)" },
+] as const;
+export type LiveModel = (typeof LIVE_MODELS)[number]["id"];
+
 export const PROVIDERS: Record<Provider, { label: string; keyUrl: string; keyHint: string }> = {
   anthropic: { label: "Anthropic", keyUrl: "https://console.anthropic.com/settings/keys", keyHint: "sk-ant-…" },
   openrouter: { label: "OpenRouter", keyUrl: "https://openrouter.ai/keys", keyHint: "sk-or-…" },
@@ -40,6 +47,7 @@ export interface AISettings {
   voiceAutoSend: boolean;
   voiceLanguage: string;
   voiceEngine: VoiceEngine;
+  liveModel: LiveModel;
   set(patch: Partial<Omit<AISettings, "set" | "setKey" | "setModel">>): void;
   setKey(p: Provider | "groq" | "assemblyai", key: string): void;
   setModel(p: Provider, model: string): void;
@@ -56,6 +64,7 @@ export const useAISettings = create<AISettings>()(
       voiceAutoSend: true,
       voiceLanguage: "",
       voiceEngine: "assemblyai",
+      liveModel: "assemblyai-stt-3-7-realtime-agent",
       set: (patch) => set(patch),
       setKey: (p, key) => set((s) => ({ keys: { ...s.keys, [p]: key.trim() } })),
       setModel: (p, model) => set((s) => ({ models: { ...s.models, [p]: model.trim() } })),
@@ -86,6 +95,7 @@ export const useAISettings = create<AISettings>()(
         voiceAutoSend: s.voiceAutoSend,
         voiceLanguage: s.voiceLanguage,
         voiceEngine: s.voiceEngine,
+        liveModel: s.liveModel,
       }),
     },
   ),

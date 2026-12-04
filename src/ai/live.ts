@@ -8,9 +8,8 @@
  */
 import { getIdToken } from "../data/firebase";
 import { getData } from "../data/store";
-import { absoluteProxyBase, useAISettings } from "./settings";
+import { absoluteProxyBase, LIVE_MODELS, useAISettings } from "./settings";
 
-export const LIVE_MODEL = "assemblyai-stt-3-7-realtime-agent";
 const WS_URL = "wss://streaming.assemblyai.com/v3/ws";
 const TOKEN_URL = "https://token.assemblyai.com/v1/token";
 const RATE = 16_000;
@@ -216,7 +215,9 @@ export async function startLive(h: Handlers): Promise<LiveSession> {
     throw err;
   }
 
-  const params = new URLSearchParams({ speech_model: LIVE_MODEL, sample_rate: String(RATE), encoding: "pcm_s16le", token });
+  const chosen = useAISettings.getState().liveModel;
+  const model = LIVE_MODELS.some((m) => m.id === chosen) ? chosen : LIVE_MODELS[0].id;
+  const params = new URLSearchParams({ speech_model: model, sample_rate: String(RATE), encoding: "pcm_s16le", token });
   ws = new WebSocket(`${WS_URL}?${params}`);
   ws.binaryType = "arraybuffer";
   let lastError = "";
