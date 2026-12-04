@@ -22,6 +22,7 @@ import { Link, useNavigate } from "react-router";
 import { Avatar, AvatarStack } from "../components/Avatar";
 import { Modal } from "../components/Modal";
 import { PersonPicker } from "../components/PersonPicker";
+import { AddRelative } from "../components/AddRelative";
 import { TagChip } from "../components/TagInput";
 import { toast } from "../components/toastStore";
 import { useUI } from "../components/uiStore";
@@ -37,8 +38,8 @@ import {
   partialDateKey,
   relativeTime,
 } from "../lib/dates";
-import { deletePersonOps, mergePeopleOps, newNote, newPerson, relationshipOp } from "../lib/ops";
-import { GROUP_LABELS, REL_DEFS, REL_TYPES, type Connection, type RelGroup } from "../lib/relationships";
+import { deletePersonOps, mergePeopleOps, newNote } from "../lib/ops";
+import { GROUP_LABELS, REL_DEFS, type Connection, type RelGroup } from "../lib/relationships";
 import type { Note, NoteKind, Person, RelType } from "../lib/types";
 import { cx } from "../lib/util";
 import { firstName as firstNameOf } from "../lib/relationships";
@@ -357,7 +358,9 @@ function Connections({ person, conns }: { person: Person; conns: Connection[] })
         </button>
       </div>
       {groups.length === 0 ? (
-        <p className="text-sm text-zinc-500">No connections yet. Add family, friends, coworkers…</p>
+        <button className="w-full rounded-xl border border-dashed border-zinc-300 p-3 text-left text-sm text-zinc-500 hover:border-brand-400 dark:border-zinc-700" onClick={() => setAdding(true)}>
+          No connections yet. Tap to add family, friends, coworkers…
+        </button>
       ) : (
         <div className="space-y-4">
           {groups.map(([group, byType]) => (
@@ -393,102 +396,8 @@ function Connections({ person, conns }: { person: Person; conns: Connection[] })
           ))}
         </div>
       )}
-      <AddConnectionModal open={adding} onClose={() => setAdding(false)} person={person} exclude={[person.id]} />
+      <AddRelative open={adding} onClose={() => setAdding(false)} subjectId={person.id} />
     </section>
-  );
-}
-
-function AddConnectionModal({ open, onClose, person, exclude }: { open: boolean; onClose: () => void; person: Person; exclude: string[] }) {
-  const commit = useData((s) => s.commit);
-  const [pick, setPick] = useState<{ person: Person } | { newName: string } | null>(null);
-  const [role, setRole] = useState<RelType>("friend");
-  const [label, setLabel] = useState("");
-  const [since, setSince] = useState("");
-
-  const close = () => {
-    setPick(null);
-    setLabel("");
-    setSince("");
-    setRole("friend");
-    onClose();
-  };
-
-  const save = () => {
-    if (!pick) return;
-    const data = getData();
-    const ops = [];
-    let otherId: string;
-    if ("person" in pick) otherId = pick.person.id;
-    else {
-      const p = newPerson(pick.newName);
-      ops.push({ type: "put" as const, collection: "people" as const, doc: p });
-      otherId = p.id;
-      data.people = { ...data.people, [p.id]: p };
-    }
-    // The other person is <role> of this person.
-    const op = relationshipOp(data, otherId, person.id, role, label.trim() || undefined, (role === "spouse" || role === "partner") && isPartialDate(since) ? since : undefined);
-    if (op) ops.push(op);
-    commit(ops);
-    toast("Connected", { tone: "success" });
-    close();
-  };
-
-  const otherName = pick ? ("person" in pick ? pick.person.name : pick.newName) : "";
-
-  return (
-    <Modal
-      open={open}
-      onClose={close}
-      title={`Connect ${firstNameOf(person.name)} to…`}
-      footer={
-        pick && (
-          <>
-            <button className="btn-ghost" onClick={() => setPick(null)}>
-              Back
-            </button>
-            <button className="btn-primary" onClick={save}>
-              Connect
-            </button>
-          </>
-        )
-      }
-    >
-      {!pick ? (
-        <PersonPicker autoFocus exclude={exclude} onPick={setPick} />
-      ) : (
-        <div className="space-y-4">
-          <div className="text-sm">
-            <strong>{otherName}</strong> is {person.id === SELF_ID ? "your" : `${firstNameOf(person.name)}'s`}…
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {REL_TYPES.map((t) => (
-              <button
-                key={t}
-                onClick={() => setRole(t)}
-                className={cx(
-                  "rounded-full border px-3 py-1 text-sm transition",
-                  role === t
-                    ? "border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
-                    : "border-zinc-200 text-zinc-600 hover:border-zinc-300 dark:border-zinc-700 dark:text-zinc-300",
-                )}
-              >
-                {REL_DEFS[t].label}
-              </button>
-            ))}
-          </div>
-          {(role === "spouse" || role === "partner") && (
-            <label className="block">
-              <span className="label">{role === "spouse" ? "Wedding date (for anniversaries)" : "Together since"}</span>
-              <input type="date" className="input" value={since} onChange={(e) => setSince(e.target.value)} />
-            </label>
-          )}
-          <label className="block">
-            <span className="label">Context (optional)</span>
-            <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="from yoga, cousin, college roommate…" onKeyDown={(e) => e.key === "Enter" && save()} />
-          </label>
-        </div>
-      )}
-    </Modal>
   );
 }
 

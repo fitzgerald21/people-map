@@ -123,6 +123,10 @@ export function kinshipMap(data: Pick<Dataset, "people" | "relationships">): Map
       const theirs = parentsOf(id);
       const shared = [...theirs].filter((x) => mine.has(x)).length;
       if (shared === 1 && theirs.size >= 2 && mine.size >= 2) key = "halfSibling";
+      // Or you said so: a sibling link labelled "half-brother" / "stepsister".
+      const said = Object.values(data.relationships).find((r) => r.type === "sibling" && ((r.a === SELF_ID && r.b === id) || (r.b === SELF_ID && r.a === id)))?.label;
+      if (said && /half/i.test(said)) key = "halfSibling";
+      else if (said && /step/i.test(said)) key = "stepSibling";
     }
     value.set(id, { key, word: kinWord(key, data.people[id]?.gender) });
   }

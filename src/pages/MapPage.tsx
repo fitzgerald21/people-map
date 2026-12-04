@@ -1,7 +1,8 @@
-import { Home, Maximize2, Minus, Plus, Search, X } from "lucide-react";
+import { Home, Maximize2, Minus, Plus, Search, UserPlus, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Avatar } from "../components/Avatar";
+import { AddRelative } from "../components/AddRelative";
 import { useUI } from "../components/uiStore";
 import { useConnectionIndex, useData, useFamilyLayout, useSearchIndex } from "../data/store";
 import { buildFamilyLayout } from "../lib/familyLayout";
@@ -12,6 +13,7 @@ import { REL_DEFS, type RelGroup } from "../lib/relationships";
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 import { search } from "../lib/search";
 import { SELF_ID, householdRelation, lifeYears } from "../lib/self";
+import { kinWord } from "../lib/kinship";
 import type { Person } from "../lib/types";
 import { colorFor, initials } from "../lib/util";
 
@@ -828,6 +830,15 @@ function Legend({ layout }: { layout: FamilyLayout }) {
   );
 }
 
+const FAMILY_WORD: Partial<Record<string, string>> = { spouse: "spouse", partner: "partner", parent: "parent", child: "child", sibling: "sibling" };
+/** "Sister", "Dad", "Wife" when we know; "Sibling" otherwise. */
+function roleLabel(role: keyof typeof REL_DEFS, gender: Person["gender"]) {
+  const fam = FAMILY_WORD[role];
+  if (!fam) return REL_DEFS[role].label;
+  const w = kinWord(fam, gender);
+  return w[0]!.toUpperCase() + w.slice(1);
+}
+
 function InfoCard({
   person,
   hidden,
@@ -850,6 +861,7 @@ function InfoCard({
   const rel = householdRelation(person.id, data, conns);
   const list = conns.get(person.id) ?? [];
   const job = [person.occupation, person.company].filter(Boolean).join(" at ");
+  const [adding, setAdding] = useState(false);
   return (
     <div className="animate-slide-up absolute inset-x-3 bottom-3 z-20 sm:inset-x-auto sm:right-3 sm:bottom-3 sm:w-80">
       <div className="card p-4 shadow-xl">
@@ -872,17 +884,20 @@ function InfoCard({
                 onClick={() => onPick(c.person.id)}
                 className="chip bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
               >
-                <span className="text-zinc-400">{REL_DEFS[c.role].label}</span> {c.person.id === SELF_ID ? "You" : c.person.name.split(" ")[0]}
+                <span className="text-zinc-400">{roleLabel(c.role, c.person.gender)}</span> {c.person.id === SELF_ID ? "You" : c.person.name.split(" ")[0]}
               </button>
             ))}
           </div>
         )}
-        <div className="mt-3 flex gap-2">
-          {onToggleExpand && (
-            <button className="btn-secondary flex-1" onClick={onToggleExpand}>
-              {expanded ? `Hide ${person.name.split(" ")[0]}'s people` : `Show ${person.name.split(" ")[0]}'s people (${hidden})`}
-            </button>
-          )}
+        {onToggleExpand && (
+          <button className="btn-secondary mt-3 w-full" onClick={onToggleExpand}>
+            {expanded ? `Hide ${person.name.split(" ")[0]}'s people` : `Show ${person.name.split(" ")[0]}'s people (${hidden})`}
+          </button>
+        )}
+        <div className="mt-2 flex gap-2">
+          <button className="btn-secondary flex-1" onClick={() => setAdding(true)}>
+            <UserPlus className="size-4" /> Add family
+          </button>
           <button className="btn-primary flex-1" onClick={onOpen}>
             Open profile
           </button>
@@ -890,6 +905,7 @@ function InfoCard({
             {person.name}
           </Link>
         </div>
+        <AddRelative subjectId={person.id} open={adding} onClose={() => setAdding(false)} />
       </div>
     </div>
   );

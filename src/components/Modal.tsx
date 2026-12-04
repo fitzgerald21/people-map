@@ -19,30 +19,43 @@ export function Modal({
   wide?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        onClose();
+        closeRef.current();
       }
     };
     document.addEventListener("keydown", onKey);
-    // Focus the first input for fast entry
+    // Focus the first input for fast entry (unless something inside already has focus)
     requestAnimationFrame(() => {
-      const el = ref.current?.querySelector<HTMLElement>("[autofocus], input, textarea, select, button");
+      if (ref.current?.contains(document.activeElement)) return;
+      const el = ref.current?.querySelector<HTMLElement>("input, textarea, select") ?? ref.current?.querySelector<HTMLElement>("button");
       el?.focus();
     });
     return () => {
       document.removeEventListener("keydown", onKey);
       prev?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal>
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal
+      // React events bubble out of portals: keep taps here from reaching the map behind.
+      onPointerDown={stop}
+      onPointerMove={stop}
+      onPointerUp={stop}
+      onClick={stop}
+      onWheel={stop}
+    >
       <div className="animate-fade-in absolute inset-0 bg-zinc-950/40 backdrop-blur-[2px]" onClick={onClose} />
       <div
         ref={ref}
@@ -66,6 +79,8 @@ export function Modal({
     document.body,
   );
 }
+
+const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
 
 export function confirmDialog(message: string) {
   return window.confirm(message);

@@ -19,7 +19,7 @@ export function PersonPicker({
   placeholder?: string;
 }) {
   const [q, setQ] = useState("");
-  const [active, setActive] = useState(0);
+  const [chosen, setChosen] = useState<number | null>(null);
   const index = useSearchIndex();
   const people = useData((s) => s.people);
   const results = useMemo(() => {
@@ -35,6 +35,12 @@ export function PersonPicker({
     ...results.map((person) => ({ person })),
     ...(q.trim() && !exact ? [{ newName: q.trim() }] : []),
   ];
+  // Enter picks a search result only when its name starts with what you typed;
+  // a loose match ("Sam Baker" for "Sam Carter") would otherwise swallow a new name.
+  const typed = q.trim().toLowerCase();
+  const firstFits = results[0] && (!typed || results[0].name.toLowerCase().startsWith(typed) || results[0].nickname?.toLowerCase().startsWith(typed));
+  const active = chosen ?? (firstFits ? 0 : options.length - 1);
+  const setActive = (f: (a: number) => number) => setChosen(f(active));
 
   return (
     <div>
@@ -45,7 +51,7 @@ export function PersonPicker({
         value={q}
         onChange={(e) => {
           setQ(e.target.value);
-          setActive(0);
+          setChosen(null);
         }}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
@@ -65,7 +71,7 @@ export function PersonPicker({
           <li key={"person" in o ? o.person.id : "new"}>
             <button
               type="button"
-              onMouseEnter={() => setActive(i)}
+              onMouseEnter={() => setChosen(i)}
               onClick={() => onPick(o)}
               className={cx(
                 "flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left text-sm",
