@@ -102,4 +102,13 @@ describe("add relative", () => {
     expect(d.people[lauren]!.gender).toBe("female");
     expect(Object.values(d.relationships).find((x) => x.type === "spouse")?.since).toBe("2022-06-11");
   });
+
+  it("names both parents of someone else's kid", () => {
+    const w = world();
+    const john = w.P("John Smith", "male");
+    const kid = w.add(john, "son", "Leo Smith");
+    expect(w.rel(kid)).toBe("John's son");
+    w.add(john, "wife", "Sonia Smith");
+    expect(w.rel(kid)).toBe("John & Sonia's son");
+  });
 });

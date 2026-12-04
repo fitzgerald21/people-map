@@ -333,6 +333,9 @@ function Details({ person }: { person: Person }) {
 function Connections({ person, conns }: { person: Person; conns: Connection[] }) {
   const commit = useData((s) => s.commit);
   const [adding, setAdding] = useState(false);
+  /** Removing a connection takes a few steps on purpose: Edit, Remove, then confirm. */
+  const [editing, setEditing] = useState(false);
+  const [confirm, setConfirm] = useState<Connection | null>(null);
   const groups = useMemo(() => {
     const g = new Map<RelGroup, Map<RelType, Connection[]>>();
     for (const c of conns) {
@@ -347,15 +350,26 @@ function Connections({ person, conns }: { person: Person; conns: Connection[] })
   const disconnect = (c: Connection) => {
     const inverse = commit([{ type: "del", collection: "relationships", id: c.rel.id }]);
     toast(`Removed connection to ${c.person.name}`, { action: { label: "Undo", run: () => useData.getState().commit(inverse) } });
+    setConfirm(null);
   };
+  const who = (p: Person) => (p.id === SELF_ID ? "you" : displayName(p));
 
   return (
     <section className="card p-4">
       <div className="mb-2 flex items-center justify-between">
         <h2 className="section-title mb-0">Connections</h2>
-        <button className="btn-ghost -mr-2 px-2 py-1 text-xs" onClick={() => setAdding(true)}>
-          <Plus className="size-3.5" /> Add
-        </button>
+        <div className="-mr-2 flex items-center">
+          {groups.length > 0 && (
+            <button className={cx("btn-ghost px-2 py-1 text-xs", editing && "text-brand-600 dark:text-brand-400")} onClick={() => setEditing((e) => !e)}>
+              {editing ? "Done" : "Edit"}
+            </button>
+          )}
+          {!editing && (
+            <button className="btn-ghost px-2 py-1 text-xs" onClick={() => setAdding(true)}>
+              <Plus className="size-3.5" /> Add
+            </button>
+          )}
+        </div>
       </div>
       {groups.length === 0 ? (
         <button className="w-full rounded-xl border border-dashed border-zinc-300 p-3 text-left text-sm text-zinc-500 hover:border-brand-400 dark:border-zinc-700" onClick={() => setAdding(true)}>
@@ -381,13 +395,15 @@ function Connections({ person, conns }: { person: Person; conns: Connection[] })
                           </span>
                         </span>
                       </Link>
-                      <button
-                        className="text-zinc-300 transition md:opacity-0 md:group-hover:opacity-100 hover:text-red-500 focus:opacity-100"
-                        onClick={() => disconnect(c)}
-                        aria-label={`Remove connection to ${c.person.name}`}
-                      >
-                        <X className="size-4" />
-                      </button>
+                      {editing && (
+                        <button
+                          className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
+                          onClick={() => setConfirm(c)}
+                          aria-label={`Remove connection to ${c.person.name}`}
+                        >
+                          Remove
+                        </button>
+                      )}
                     </div>
                   )),
                 )}
@@ -397,6 +413,28 @@ function Connections({ person, conns }: { person: Person; conns: Connection[] })
         </div>
       )}
       <AddRelative open={adding} onClose={() => setAdding(false)} subjectId={person.id} />
+      <Modal
+        open={!!confirm}
+        onClose={() => setConfirm(null)}
+        title="Remove this connection?"
+        footer={
+          <>
+            <button className="btn-ghost" onClick={() => setConfirm(null)}>
+              Keep it
+            </button>
+            <button className="btn-primary bg-red-600 hover:bg-red-700" onClick={() => confirm && disconnect(confirm)}>
+              Remove
+            </button>
+          </>
+        }
+      >
+        {confirm && (
+          <p className="pb-1 text-sm text-zinc-600 dark:text-zinc-300">
+            This removes the link between <strong>{who(person)}</strong> and <strong>{who(confirm.person)}</strong> ({REL_DEFS[confirm.role].label.toLowerCase()}). Nobody is
+            deleted: {confirm.person.id === SELF_ID ? "you stay" : `${displayName(confirm.person)} stays`} in your people.
+          </p>
+        )}
+      </Modal>
     </section>
   );
 }

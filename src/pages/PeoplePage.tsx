@@ -1,5 +1,5 @@
 import { ArrowDownAZ, Clock, List, Plus, Search, Star, Tags, Users, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { Avatar } from "../components/Avatar";
 import { TagChip, useAllTags } from "../components/TagInput";
@@ -27,6 +27,15 @@ function readView(): ViewMode {
   }
 }
 
+/** The list keeps its place (search, filters, scroll) when you open someone or switch tabs. */
+const kept = { q: "", tag: null as string | null, sort: "name" as Sort, scroll: 0 };
+
+const LETTERS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ", "#"];
+function letterOf(name: string) {
+  const c = name.trim().normalize("NFD").charAt(0).toUpperCase();
+  return c >= "A" && c <= "Z" ? c : "#";
+}
+
 export default function PeoplePage() {
   const { id } = useParams();
   return (
@@ -47,9 +56,16 @@ function PeopleList({ activeId }: { activeId?: string }) {
   const conns = useConnectionIndex();
   const tags = useAllTags();
   const openPersonForm = useUI((s) => s.openPersonForm);
-  const [q, setQ] = useState("");
-  const [tag, setTag] = useState<string | null>(null);
-  const [sort, setSort] = useState<Sort>("name");
+  const [q, setQ] = useState(kept.q);
+  const [tag, setTag] = useState<string | null>(kept.tag);
+  const [sort, setSort] = useState<Sort>(kept.sort);
+  Object.assign(kept, { q, tag, sort });
+  const scroller = useRef<HTMLDivElement>(null);
+  // On phones the list is hidden while a profile is open; put it back where it was on return.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && el.offsetParent) el.scrollTop = kept.scroll;
+  }, [activeId]);
   const [mode, setModeState] = useState<ViewMode>(readView);
   const setMode = (m: ViewMode) => {
     setModeState(m);
@@ -83,6 +99,25 @@ function PeopleList({ activeId }: { activeId?: string }) {
   const favorites = !q && !tag ? list.filter((p) => p.favorite) : [];
   const total = Object.keys(people).filter((id) => id !== SELF_ID).length;
   const grouped = mode === "groups" && !q.trim();
+  // A–Z: sections by first letter, with the letter strip down the side (like Contacts).
+  const sections = useMemo(() => {
+    if (grouped || q.trim() || sort !== "name") return null;
+    const m = new Map<string, Person[]>();
+    for (const p of list) {
+      const l = letterOf(p.name);
+      m.set(l, [...(m.get(l) ?? []), p]);
+    }
+    return LETTERS.filter((l) => m.has(l)).map((l) => [l, m.get(l)!] as const);
+  }, [grouped, q, sort, list]);
+  const jumpTo = (letter: string) => {
+    const el = scroller.current;
+    if (!el || !sections?.length) return;
+    // A letter with nobody goes to the next one that has someone (or the last).
+    const i = LETTERS.indexOf(letter);
+    const target = sections.find(([l]) => LETTERS.indexOf(l) >= i)?.[0] ?? sections[sections.length - 1]![0];
+    const h = el.querySelector<HTMLElement>(`[data-letter="${target}"]`);
+    if (h) el.scrollTop = h.offsetTop;
+  };
 
   return (
     <div className="flex h-full flex-col">
@@ -152,7 +187,14 @@ function PeopleList({ activeId }: { activeId?: string }) {
         </div>
       </div>
 
-      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      <div className="relative min-h-0 flex-1">
+      <div
+        ref={scroller}
+        onScroll={(e) => {
+          if (e.currentTarget.offsetParent) kept.scroll = e.currentTarget.scrollTop;
+        }}
+        className={cx("scrollbar-thin relative h-full overflow-y-auto px-2 pb-4", sections && "pr-7")}
+      >
         {total === 0 ? (
           <Onboarding onAdd={() => openPersonForm()} />
         ) : grouped ? (
@@ -176,11 +218,24 @@ function PeopleList({ activeId }: { activeId?: string }) {
                 <div className="section-title mt-3 px-2">Everyone</div>
               </>
             )}
-            {list.map((p) => (
-              <Row key={p.id} p={p} active={p.id === activeId} sub={reasons.get(p.id) ?? subtitle(p)} />
-            ))}
+            {sections
+              ? sections.map(([letter, ps]) => (
+                  <div key={letter} data-letter={letter}>
+                    <div
+                      className="sticky top-0 z-[1] bg-zinc-50/95 px-2.5 pt-2 pb-1 text-xs font-semibold text-zinc-500 backdrop-blur dark:bg-zinc-950/95"
+                    >
+                      {letter}
+                    </div>
+                    {ps.map((p) => (
+                      <Row key={p.id} p={p} active={p.id === activeId} sub={subtitle(p)} />
+                    ))}
+                  </div>
+                ))
+              : list.map((p) => <Row key={p.id} p={p} active={p.id === activeId} sub={reasons.get(p.id) ?? subtitle(p)} />)}
           </>
         )}
+      </div>
+      {sections && sections.length > 1 && <LetterStrip has={new Set(sections.map(([l]) => l))} onLetter={jumpTo} />}
       </div>
     </div>
   );
@@ -307,6 +362,49 @@ function GroupCard({ g, activeId, tag }: { g: Group; activeId?: string; tag: str
         })}
       </div>
     </section>
+  );
+}
+
+/** A–Z down the right edge: tap a letter, or slide your finger along it. */
+function LetterStrip({ has, onLetter }: { has: Set<string>; onLetter: (l: string) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState<string | null>(null);
+  const pick = (y: number) => {
+    const r = ref.current!.getBoundingClientRect();
+    const i = Math.max(0, Math.min(LETTERS.length - 1, Math.floor(((y - r.top) / r.height) * LETTERS.length)));
+    const l = LETTERS[i]!;
+    if (l !== active) {
+      setActive(l);
+      onLetter(l);
+    }
+  };
+  return (
+    <>
+      <div
+        ref={ref}
+        role="navigation"
+        aria-label="Jump to letter"
+        className="absolute top-1/2 right-0 z-10 flex -translate-y-1/2 touch-none flex-col items-center px-1.5 py-1 select-none"
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          pick(e.clientY);
+        }}
+        onPointerMove={(e) => active && pick(e.clientY)}
+        onPointerUp={() => setActive(null)}
+        onPointerCancel={() => setActive(null)}
+      >
+        {LETTERS.map((l) => (
+          <span key={l} className={cx("text-[11px] leading-[14px] font-semibold", has.has(l) ? "text-brand-600 dark:text-brand-400" : "text-zinc-300 dark:text-zinc-600")}>
+            {l}
+          </span>
+        ))}
+      </div>
+      {active && (
+        <div className="pointer-events-none absolute top-1/2 left-1/2 z-20 flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-2xl bg-zinc-900/75 text-3xl font-semibold text-white">
+          {active}
+        </div>
+      )}
+    </>
   );
 }
 

@@ -39,6 +39,34 @@ interface View {
   k: number;
 }
 
+/** Where the map was left, so coming back to it (or reopening the app) picks up in the same spot. */
+interface SavedMap {
+  mode: string;
+  view: View;
+  opened: Array<[string, string[]]>;
+  selected: string | null;
+}
+const MAP_KEY = "pm:map-state";
+let savedMap: SavedMap | null = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(MAP_KEY) ?? "null") as SavedMap | null;
+  } catch {
+    return null;
+  }
+})();
+let saveTimer = 0;
+function saveMap(s: SavedMap) {
+  savedMap = s;
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    try {
+      localStorage.setItem(MAP_KEY, JSON.stringify(s));
+    } catch {
+      /* ignore */
+    }
+  }, 300);
+}
+
 const MIN_K = 0.06;
 const MAX_K = 2.5;
 const clampK = (k: number) => Math.min(MAX_K, Math.max(MIN_K, k));
@@ -51,8 +79,11 @@ export default function MapPage() {
   const conns = useConnectionIndex();
   const fullFamily = useFamilyLayout("family");
   const fullGroups = useFamilyLayout("groups");
+  const [params, setParams] = useSearchParams();
+  /** Saved state from last time, if it was for this view. */
+  const [restore] = useState(() => (savedMap && savedMap.mode === organize ? savedMap : null));
   /** Open badges: badge key (a person, or a couple "a|b") -> the people it revealed. */
-  const [opened, setOpened] = useState<Map<string, string[]>>(() => new Map());
+  const [opened, setOpened] = useState<Map<string, string[]>>(() => new Map(restore?.opened ?? []));
   const toggleOpen = (key: string, ids: string[]) =>
     setOpened((cur) => {
       const next = new Map(cur);
@@ -177,14 +208,20 @@ export default function MapPage() {
     return m;
   }, [layout, people, relationships, conns]);
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
   const wrap = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
+  const focusParam = params.get("focus");
+  const [view, setView] = useState<View>(() => (restore && !focusParam ? restore.view : { x: 0, y: 0, k: 1 }));
   const viewRef = useRef(view);
   viewRef.current = view;
-  const [selected, setSelected] = useState<string | null>(params.get("focus"));
-  const fitted = useRef(false);
+  const [selected, setSelected] = useState<string | null>(() => focusParam ?? (restore?.selected && people[restore.selected] ? restore.selected : null));
+  const fitted = useRef(!!restore && !focusParam);
+
+  // Remember where the map was left.
+  useEffect(() => {
+    if (!fitted.current) return;
+    saveMap({ mode: organize, view, opened: [...opened], selected });
+  }, [organize, view, opened, selected]);
 
   useLayoutEffect(() => {
     const el = wrap.current;
@@ -230,6 +267,21 @@ export default function MapPage() {
     if (kOf(core) >= 0.33) return fitTo(core);
     fitTo(box([hh]), 0.7, 90);
   }, [layout, size.w, size.h, fitTo]);
+
+  /** Home: fold everyone back up, deselect, and frame your household. */
+  const pendingHome = useRef(false);
+  const goHome = () => {
+    select(null);
+    if (opened.size) {
+      pendingHome.current = true;
+      setOpened(new Map());
+    } else home();
+  };
+  useEffect(() => {
+    if (!pendingHome.current) return;
+    pendingHome.current = false;
+    home();
+  }, [home]);
 
   // Re-frame when switching between families and groups.
   const lastMode = useRef(organize);
@@ -464,7 +516,7 @@ export default function MapPage() {
           centerOn(id, 1);
         }}
         onZoom={(f) => zoomAt(f, size.w / 2, size.h / 2)}
-        onHome={home}
+        onHome={goHome}
         onFitAll={() => fitTo(layout.bounds)}
       />
       <Legend layout={layout} />
@@ -772,7 +824,7 @@ function Toolbar({ onFind, onZoom, onHome, onFitAll }: { onFind: (id: string) =>
         )}
       </div>
       <div className="absolute top-3 right-3 z-10 flex flex-col gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-zinc-200 backdrop-blur dark:bg-zinc-900/95 dark:ring-zinc-800">
-        <button className="icon-btn" onClick={onHome} aria-label="Center on your household" title="Center on your household">
+        <button className="icon-btn" onClick={onHome} aria-label="Back to the start" title="Back to the start (folds everyone back up)">
           <Home className="size-4" />
         </button>
         <button className="icon-btn" onClick={() => onZoom(1.3)} aria-label="Zoom in">

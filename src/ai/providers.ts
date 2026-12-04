@@ -28,6 +28,8 @@ export interface StepArgs {
 export interface ProviderSession {
   readonly key: string;
   addUser(text: string): void;
+  /** Replay an earlier reply (when resuming a saved chat). */
+  addAssistant(text: string): void;
   step(args: StepArgs): Promise<StepResult>;
   addToolResults(results: Array<{ id: string; content: string; isError?: boolean }>): void;
   checkpoint(): number;
@@ -99,6 +101,9 @@ class AnthropicSession implements ProviderSession {
 
   addUser(text: string) {
     this.messages.push({ role: "user", content: text });
+  }
+  addAssistant(text: string) {
+    this.messages.push({ role: "assistant", content: text });
   }
 
   addToolResults(results: Array<{ id: string; content: string; isError?: boolean }>) {
@@ -201,6 +206,9 @@ class OpenAICompatSession implements ProviderSession {
 
   addUser(text: string) {
     this.messages.push({ role: "user", content: text });
+  }
+  addAssistant(text: string) {
+    this.messages.push({ role: "assistant", content: text });
   }
   addToolResults(results: Array<{ id: string; content: string; isError?: boolean }>) {
     for (const r of results) this.messages.push({ role: "tool", tool_call_id: r.id, content: r.content });

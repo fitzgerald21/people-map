@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { getData, useData } from "../data/store";
 import { isPartialDate, normalizeBirthday } from "../lib/dates";
+import { DateParts, parse } from "./DateParts";
 import { applyOps, newPerson, relationshipOp } from "../lib/ops";
 import { REL_DEFS, firstName, roleOfOther } from "../lib/relationships";
 import { SELF_ID, partnerOf, relationFromText } from "../lib/self";
@@ -274,25 +275,14 @@ export function PersonFormModal() {
             <Field label="Lives in">
               <input className="input" value={d.location} onChange={(e) => set("location", e.target.value)} />
             </Field>
-            <Field label="Birthday (month-day, optional year)">
-              <div className="flex gap-2">
-                <input
-                  className="input"
-                  value={d.birthdayMonthDay}
-                  onChange={(e) => set("birthdayMonthDay", e.target.value)}
-                  placeholder="MM-DD"
-                  inputMode="numeric"
-                  maxLength={5}
-                />
-                <input
-                  className="input w-24"
-                  value={d.birthdayYear}
-                  onChange={(e) => set("birthdayYear", e.target.value.replace(/\D/g, ""))}
-                  placeholder="Year"
-                  inputMode="numeric"
-                  maxLength={4}
-                />
-              </div>
+            <Field label="Birthday (year optional)">
+              <DateParts
+                value={d.birthdayMonthDay ? (d.birthdayYear ? `${d.birthdayYear}-${d.birthdayMonthDay}` : `--${d.birthdayMonthDay}`) : ""}
+                onChange={(v) => {
+                  const p = parse(v);
+                  setD((x) => ({ ...x, birthdayMonthDay: p.m && p.d ? `${p.m}-${p.d}` : "", birthdayYear: p.y }));
+                }}
+              />
             </Field>
             {!isSelf && (
               <div className="sm:col-span-2">
@@ -301,12 +291,10 @@ export function PersonFormModal() {
                   Passed away
                 </label>
                 {d.deceased && (
-                  <input
-                    className="input mt-2"
-                    value={d.deathDate}
-                    onChange={(e) => set("deathDate", e.target.value)}
-                    placeholder="When (optional): 2019, 2019-04 or 2019-04-12"
-                  />
+                  <div className="mt-2">
+                    <div className="mb-1 text-xs text-zinc-500">When (optional, the year is enough)</div>
+                    <DateParts kind="date" value={d.deathDate} onChange={(v) => set("deathDate", v)} />
+                  </div>
                 )}
               </div>
             )}

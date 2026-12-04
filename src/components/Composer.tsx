@@ -19,7 +19,9 @@ const PLACEHOLDERS = [
  * and inside the assistant panel.
  */
 export function Composer({ autoFocus, compact, onSent }: { autoFocus?: boolean; compact?: boolean; onSent?: () => void }) {
-  const [text, setText] = useState("");
+  // The draft is shared, so it survives switching screens.
+  const text = useChat((s) => s.draft);
+  const setText = useChat((s) => s.setDraft);
   const busy = useChat((s) => s.busy);
   const send = useChat((s) => s.send);
   const stopChat = useChat((s) => s.stop);
@@ -52,7 +54,8 @@ export function Composer({ autoFocus, compact, onSent }: { autoFocus?: boolean; 
       }
       if (useAISettings.getState().voiceAutoSend) submit(transcript, "voice");
       else {
-        setText((t) => (t ? `${t} ${transcript}` : transcript));
+        const t = useChat.getState().draft;
+        setText(t ? `${t} ${transcript}` : transcript);
         ta.current?.focus();
       }
     } catch (err) {

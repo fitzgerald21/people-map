@@ -1,9 +1,10 @@
 import { CalendarDays, Cloud, HardDrive, Network, Plus, Search, Settings, Sparkles, Users } from "lucide-react";
 import type { ReactNode } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router";
+import { NavLink, useLocation } from "react-router";
 import { useChat } from "../ai/chat";
 import { useSession } from "../data/session";
 import { cx } from "../lib/util";
+import { AssistantSheet } from "./AssistantSheet";
 import { CommandPalette } from "./CommandPalette";
 import { Composer } from "./Composer";
 import { PersonFormModal } from "./PersonForm";
@@ -20,10 +21,10 @@ const NAV = [
 
 export function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const navigate = useNavigate();
   const setPalette = useUI((s) => s.setPalette);
   const openPersonForm = useUI((s) => s.openPersonForm);
   const busy = useChat((s) => s.busy);
+  const setSheet = useChat((s) => s.setSheet);
   const showCapture = !pathname.startsWith("/assistant") && !pathname.startsWith("/settings");
 
   return (
@@ -86,13 +87,16 @@ export function Layout({ children }: { children: ReactNode }) {
         {showCapture && (
           <div className="border-b border-zinc-200/70 bg-zinc-50/80 px-3 py-2.5 md:px-6 md:py-3 dark:border-zinc-800/70 dark:bg-zinc-950/60">
             <div className="mx-auto max-w-3xl">
-              {/* The conversation lives on the Assistant tab: sending from anywhere takes you there. */}
-              <Composer onSent={() => navigate("/assistant")} />
+              {/* Replies show in a sheet over the page, so you can keep looking around (e.g. at the map). */}
+              <Composer onSent={() => setSheet("open")} />
             </div>
           </div>
         )}
 
-        <main className="min-h-0 flex-1 overflow-hidden">{children}</main>
+        <main className="relative min-h-0 flex-1 overflow-hidden">
+          {children}
+          {showCapture && <AssistantSheet />}
+        </main>
 
         {/* Mobile tab bar */}
         <nav className="pb-safe grid grid-cols-5 border-t border-zinc-200 bg-white/90 backdrop-blur md:hidden dark:border-zinc-800 dark:bg-zinc-950/90">

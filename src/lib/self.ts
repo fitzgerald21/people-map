@@ -74,7 +74,7 @@ export function householdRelation(
 ): HouseholdRelation {
   const r = relationInner(personId, data, conns, partner);
   // "Your late grandpa", "Sam's late dad"
-  if (data.people[personId]?.deceased && r.text) r.text = r.text.replace(/^(Your |[^ ]+'s )(?!late )/, "$1late ");
+  if (data.people[personId]?.deceased && r.text) r.text = r.text.replace(/^(Your |.+?'s )(?!late )/, "$1late ");
   return r;
 }
 
@@ -132,7 +132,17 @@ function relationInner(personId: string, data: Dataset, conns: Map<string, Conne
     const b = roleWord(toPartner, false, person?.gender);
     return { side: "theirs", text: `${pName}'s ${b.word}${b.context ? ` · ${b.context}` : ""}` };
   }
-  const first = conns.get(personId)?.[0];
+  const links = conns.get(personId) ?? [];
+  // Someone's kid: name both parents ("John & Sonia's son"), not just whichever link came first.
+  const parents = [...new Map(links.filter((c) => c.role === "parent").map((c) => [c.person.id, c.person])).values()];
+  if (parents.length) {
+    const names = parents.slice(0, 2).map((p) => (p.id === SELF_ID ? "Your" : cap(shortName(p))));
+    const who = names.length === 2 ? `${names[0]} & ${names[1]}'s` : names[0] === "Your" ? "Your" : `${names[0]}'s`;
+    return { side: "other", text: `${who} ${kinWord("child", person?.gender)}` };
+  }
+  // Otherwise the closest link: family first, then everyone else.
+  const RANK: Record<string, number> = { spouse: 0, partner: 1, child: 2, sibling: 3, ex: 4, relative: 5 };
+  const first = [...links].sort((a, b) => (RANK[a.role] ?? 9) - (RANK[b.role] ?? 9))[0];
   if (first) {
     // c.role is the other person's role; describe this person relative to them.
     const mineRole = REL_DEFS[first.role].inverse;

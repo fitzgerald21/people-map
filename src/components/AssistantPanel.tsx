@@ -1,5 +1,5 @@
-import { AlertCircle, Loader2, Mic, RotateCcw, Settings, Sparkles, Undo2 } from "lucide-react";
-import { Fragment, useEffect, useRef, type ReactNode } from "react";
+import { AlertCircle, ArrowLeft, History, Loader2, Mic, Settings, Sparkles, SquarePen, Trash2, Undo2 } from "lucide-react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useChat, type ChatMessage } from "../ai/chat";
 import { aiReadiness, PROVIDERS, useAISettings } from "../ai/settings";
@@ -14,68 +14,165 @@ const EXAMPLES = [
   "What's coming up for people in the next few months?",
 ];
 
-export function AssistantPanel({ autoFocus, inDrawer }: { autoFocus?: boolean; inDrawer?: boolean }) {
+export function AssistantPanel({ autoFocus }: { autoFocus?: boolean }) {
   const messages = useChat((s) => s.messages);
+  const history = useChat((s) => s.history);
   const reset = useChat((s) => s.reset);
-  const send = useChat((s) => s.send);
+  const settings = useAISettings();
+  const [showHistory, setShowHistory] = useState(false);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-2">
+        <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+          <Sparkles className="size-4 shrink-0 text-brand-500" /> {showHistory ? "Earlier chats" : "Assistant"}
+          {!showHistory && <span className="truncate font-normal text-zinc-400">· {PROVIDERS[settings.provider].label}</span>}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {showHistory ? (
+            <button className="btn-ghost px-2 py-1 text-xs" onClick={() => setShowHistory(false)}>
+              <ArrowLeft className="size-3.5" /> Back
+            </button>
+          ) : (
+            <>
+              {history.length > 0 && (
+                <button className="btn-ghost px-2 py-1 text-xs" onClick={() => setShowHistory(true)}>
+                  <History className="size-3.5" /> Earlier chats
+                </button>
+              )}
+              {messages.length > 0 && (
+                <button className="btn-ghost px-2 py-1 text-xs" onClick={reset}>
+                  <SquarePen className="size-3.5" /> New
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      {showHistory ? (
+        <ChatHistory onOpened={() => setShowHistory(false)} />
+      ) : (
+        <>
+          <MessageList className="px-4 py-2" empty={<EmptyState />} />
+          <div className="pb-safe px-3 pt-2 pb-3">
+            <Composer autoFocus={autoFocus} compact />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function EmptyState() {
   const settings = useAISettings();
   const notReady = aiReadiness(settings);
+  return (
+    <div className="mx-auto max-w-md py-6 text-center">
+      <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl bg-brand-100 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">
+        <Sparkles className="size-6" />
+      </div>
+      <h3 className="font-semibold">Tell me about people. Ask me anything.</h3>
+      <p className="mt-1 text-sm text-zinc-500">
+        Type or tap <Mic className="inline size-3.5" /> and talk. I'll add people, connect them, and remember the details.
+      </p>
+      {notReady && (
+        <Link to="/settings" className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+          <Settings className="size-4" /> {notReady}
+        </Link>
+      )}
+      {/* Just ideas of what to say: not buttons, so nobody adds a made-up Sally by accident. */}
+      <div className="mt-6 text-left">
+        <div className="mb-2 text-xs font-medium text-zinc-400">Things you could say</div>
+        <ul className="space-y-1.5 text-sm text-zinc-500 italic dark:text-zinc-400">
+          {EXAMPLES.map((ex) => (
+            <li key={ex} className="border-l-2 border-zinc-200 pl-3 dark:border-zinc-700">
+              “{ex}”
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+/** The conversation, scrolled to the newest message. */
+export function MessageList({ className, empty }: { className?: string; empty?: ReactNode }) {
+  const messages = useChat((s) => s.messages);
   const scroller = useRef<HTMLDivElement>(null);
   const last = messages[messages.length - 1];
 
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, []);
   useEffect(() => {
     const el = scroller.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [messages.length, last?.text, last?.changes.length]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className={cx("flex items-center justify-between px-4 pt-3 pb-2", inDrawer && "pr-12")}>
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Sparkles className="size-4 text-brand-500" /> Assistant
-          <span className="font-normal text-zinc-400">· {PROVIDERS[settings.provider].label}</span>
-        </div>
-        {messages.length > 0 && (
-          <button className="btn-ghost px-2 py-1 text-xs" onClick={reset}>
-            <RotateCcw className="size-3.5" /> New chat
-          </button>
-        )}
-      </div>
-      <div ref={scroller} className="scrollbar-thin min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-2">
-        {messages.length === 0 && (
-          <div className="mx-auto max-w-md py-6 text-center">
-            <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl bg-brand-100 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">
-              <Sparkles className="size-6" />
-            </div>
-            <h3 className="font-semibold">Tell me about people. Ask me anything.</h3>
-            <p className="mt-1 text-sm text-zinc-500">
-              Type or tap <Mic className="inline size-3.5" /> and talk. I'll add people, connect them, and remember the details.
-            </p>
-            {notReady && (
-              <Link to="/settings" className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
-                <Settings className="size-4" /> {notReady}
-              </Link>
-            )}
-            <div className="mt-5 space-y-2 text-left">
-              {EXAMPLES.map((ex) => (
-                <button
-                  key={ex}
-                  onClick={() => void send(ex)}
-                  className="block w-full rounded-xl border border-zinc-200 px-3 py-2 text-left text-sm text-zinc-600 transition hover:border-brand-300 hover:bg-brand-50/50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:border-brand-500/40 dark:hover:bg-brand-500/5"
-                >
-                  “{ex}”
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {messages.map((m) => (m.role === "user" ? <UserBubble key={m.id} m={m} /> : <AssistantBubble key={m.id} m={m} />))}
-      </div>
-      <div className="pb-safe px-3 pt-2 pb-3">
-        <Composer autoFocus={autoFocus} compact />
-      </div>
+    <div ref={scroller} className={cx("scrollbar-thin min-h-0 flex-1 space-y-4 overflow-y-auto", className)}>
+      {messages.length === 0 && empty}
+      {messages.map((m) => (m.role === "user" ? <UserBubble key={m.id} m={m} /> : <AssistantBubble key={m.id} m={m} />))}
     </div>
   );
+}
+
+function ChatHistory({ onOpened }: { onOpened: () => void }) {
+  const history = useChat((s) => s.history);
+  const openChat = useChat((s) => s.openChat);
+  const deleteChat = useChat((s) => s.deleteChat);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  if (!history.length) return <p className="px-4 py-6 text-center text-sm text-zinc-500">No earlier chats yet.</p>;
+  return (
+    <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      {history.map((c) => {
+        const saved = c.messages.reduce((n, m) => n + (m.undone ? 0 : m.changes.length), 0);
+        return (
+          <div key={c.id} className="group flex items-center gap-1 rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800/60">
+            <button
+              className="min-w-0 flex-1 px-3 py-2.5 text-left"
+              onClick={() => {
+                openChat(c.id);
+                onOpened();
+              }}
+            >
+              <div className="truncate text-sm font-medium">{c.title}</div>
+              <div className="text-xs text-zinc-400">
+                {when(c.updatedAt)} · {plural(c.messages.filter((m) => m.role === "user").length, "message")}
+                {saved > 0 && ` · ${plural(saved, "change")} saved`}
+              </div>
+            </button>
+            {confirming === c.id ? (
+              <span className="flex shrink-0 items-center gap-1 pr-2">
+                <button className="rounded-lg bg-red-600 px-2 py-1 text-xs font-medium text-white" onClick={() => deleteChat(c.id)}>
+                  Delete
+                </button>
+                <button className="rounded-lg px-2 py-1 text-xs text-zinc-500" onClick={() => setConfirming(null)}>
+                  Keep
+                </button>
+              </span>
+            ) : (
+              <button className="icon-btn mr-1 size-8 shrink-0 text-zinc-400" aria-label="Delete chat" onClick={() => setConfirming(c.id)}>
+                <Trash2 className="size-4" />
+              </button>
+            )}
+          </div>
+        );
+      })}
+      <p className="px-3 pt-3 text-xs text-zinc-400">Chats are saved on this device. Deleting a chat doesn't undo anything it saved.</p>
+    </div>
+  );
+}
+
+function when(t: number) {
+  const d = new Date(t);
+  const today = new Date();
+  const days = Math.round((new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000);
+  if (days === 0) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (days === 1) return "Yesterday";
+  if (days < 7) return d.toLocaleDateString([], { weekday: "long" });
+  return d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}) });
 }
 
 function UserBubble({ m }: { m: ChatMessage }) {
@@ -120,7 +217,7 @@ function AssistantBubble({ m }: { m: ChatMessage }) {
             <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
               {m.undone ? "Undone" : `Saved ${plural(m.changes.length, "change")}`}
             </span>
-            {!m.undone && m.status !== "streaming" && (
+            {!m.undone && m.status !== "streaming" && m.undo.length > 0 && (
               <button onClick={() => undo(m.id)} className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-white">
                 <Undo2 className="size-3.5" /> Undo
               </button>
