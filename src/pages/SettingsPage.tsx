@@ -232,9 +232,44 @@ const LANGS = [
 
 function VoiceSection() {
   const s = useAISettings();
+  const live = s.voiceEngine === "assemblyai";
   return (
-    <Card icon={Mic} title="Voice" desc="Talk to the assistant. Transcribed by Whisper on Groq — fast and accurate with names.">
-      {s.keySource === "device" ? (
+    <Card icon={Mic} title="Voice" desc="Talk to the assistant instead of typing.">
+      <div className="grid gap-2 sm:grid-cols-2">
+        {(
+          [
+            ["assemblyai", "AssemblyAI · live", "Words show up as you talk, like dictation apps. Recommended."],
+            ["groq", "Groq · Whisper", "Talk, then it transcribes everything when you stop."],
+          ] as const
+        ).map(([id, title, desc]) => (
+          <button
+            key={id}
+            onClick={() => s.set({ voiceEngine: id })}
+            className={cx(
+              "rounded-xl border p-3 text-left transition",
+              s.voiceEngine === id ? "border-brand-500 bg-brand-50 ring-2 ring-brand-500/20 dark:bg-brand-500/10" : "border-zinc-200 hover:border-zinc-300 dark:border-zinc-700",
+            )}
+          >
+            <span className="block text-sm font-medium">{title}</span>
+            <span className="mt-0.5 block text-xs text-zinc-500">{desc}</span>
+          </button>
+        ))}
+      </div>
+      {live ? (
+        <div>
+          <div className="mb-1 flex items-center justify-between">
+            <span className="label mb-0">AssemblyAI API key</span>
+            <a href="https://www.assemblyai.com/app/api-keys" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline dark:text-brand-400">
+              Get a key <ExternalLink className="size-3" />
+            </a>
+          </div>
+          <KeyInput value={s.keys.assemblyai ?? ""} onChange={(v) => s.setKey("assemblyai", v)} placeholder="Your AssemblyAI key" />
+          <p className="mt-1.5 text-xs text-zinc-500">
+            Uses AssemblyAI's STT 3.7 Realtime Agent model. The key stays on this device; it's only used to get a short-lived pass for each recording.
+            {s.keySource === "proxy" && " Leave it empty to use the server's key."}
+          </p>
+        </div>
+      ) : s.keySource === "device" ? (
         <div>
           <div className="mb-1 flex items-center justify-between">
             <span className="label mb-0">Groq API key</span>
@@ -249,8 +284,8 @@ function VoiceSection() {
       )}
       <label className="flex items-center justify-between gap-4">
         <span>
-          <span className="block text-sm font-medium">Send voice notes automatically</span>
-          <span className="block text-xs text-zinc-500">Off: the transcript lands in the box so you can edit it first.</span>
+          <span className="block text-sm font-medium">Send automatically when you stop</span>
+          <span className="block text-xs text-zinc-500">Off: the words land in the box so you can fix them first.</span>
         </span>
         <Toggle checked={s.voiceAutoSend} onChange={(v) => s.set({ voiceAutoSend: v })} />
       </label>

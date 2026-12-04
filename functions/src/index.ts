@@ -12,6 +12,8 @@
  *   POST /api/ai/deepinfra/chat/completions     -> api.deepinfra.com
  *   GET  /api/ai/deepinfra/models
  *   POST /api/ai/groq/audio/transcriptions      -> api.groq.com (Whisper)
+ *   POST /api/ai/assemblyai/v1/token            -> token.assemblyai.com (short-lived token for live voice;
+ *                                                  the browser then streams audio straight to AssemblyAI)
  *   GET  /api/ai/status                         -> which providers are configured
  */
 import { initializeApp } from "firebase-admin/app";
@@ -26,6 +28,7 @@ const ANTHROPIC_API_KEY = defineSecret("ANTHROPIC_API_KEY");
 const OPENROUTER_API_KEY = defineSecret("OPENROUTER_API_KEY");
 const DEEPINFRA_API_KEY = defineSecret("DEEPINFRA_API_KEY");
 const GROQ_API_KEY = defineSecret("GROQ_API_KEY");
+const ASSEMBLYAI_API_KEY = defineSecret("ASSEMBLYAI_API_KEY");
 /** Comma-separated emails allowed to use the proxy. Empty = any signed-in user. */
 const ALLOWED_EMAILS = defineString("ALLOWED_EMAILS", { default: "" });
 
@@ -68,6 +71,13 @@ const ROUTES: Record<string, Route> = {
     authHeaders: (k) => ({ Authorization: `Bearer ${k}` }),
     passHeaders: ["content-type"],
   },
+  assemblyai: {
+    base: "https://token.assemblyai.com",
+    paths: [/^\/v1\/token$/],
+    secret: ASSEMBLYAI_API_KEY,
+    authHeaders: (k) => ({ Authorization: k }),
+    passHeaders: ["content-type"],
+  },
 };
 
 // Simple per-instance rate limit: generous for one person, stops runaway loops/abuse.
@@ -84,7 +94,7 @@ function rateLimited(uid: string) {
 
 export const ai = onRequest(
   {
-    secrets: [ANTHROPIC_API_KEY, OPENROUTER_API_KEY, DEEPINFRA_API_KEY, GROQ_API_KEY],
+    secrets: [ANTHROPIC_API_KEY, OPENROUTER_API_KEY, DEEPINFRA_API_KEY, GROQ_API_KEY, ASSEMBLYAI_API_KEY],
     cors: true,
     timeoutSeconds: 300,
     memory: "256MiB",

@@ -5,6 +5,8 @@ import { isFirebaseConfigured } from "../data/firebase";
 export type Provider = "anthropic" | "openrouter" | "deepinfra";
 export type KeySource = "device" | "proxy";
 export type Effort = "low" | "medium" | "high";
+/** Voice: AssemblyAI streams words as you talk; Groq (Whisper) transcribes when you stop. */
+export type VoiceEngine = "assemblyai" | "groq";
 
 export const PROVIDERS: Record<Provider, { label: string; keyUrl: string; keyHint: string }> = {
   anthropic: { label: "Anthropic", keyUrl: "https://console.anthropic.com/settings/keys", keyHint: "sk-ant-…" },
@@ -32,13 +34,14 @@ export const proxyAvailable = isFirebaseConfigured && import.meta.env.VITE_AI_PR
 export interface AISettings {
   provider: Provider;
   keySource: KeySource;
-  keys: Partial<Record<Provider | "groq", string>>;
+  keys: Partial<Record<Provider | "groq" | "assemblyai", string>>;
   models: Record<Provider, string>;
   effort: Effort;
   voiceAutoSend: boolean;
   voiceLanguage: string;
+  voiceEngine: VoiceEngine;
   set(patch: Partial<Omit<AISettings, "set" | "setKey" | "setModel">>): void;
-  setKey(p: Provider | "groq", key: string): void;
+  setKey(p: Provider | "groq" | "assemblyai", key: string): void;
   setModel(p: Provider, model: string): void;
 }
 
@@ -52,23 +55,27 @@ export const useAISettings = create<AISettings>()(
       effort: "high",
       voiceAutoSend: true,
       voiceLanguage: "",
+      voiceEngine: "assemblyai",
       set: (patch) => set(patch),
       setKey: (p, key) => set((s) => ({ keys: { ...s.keys, [p]: key.trim() } })),
       setModel: (p, model) => set((s) => ({ models: { ...s.models, [p]: model.trim() } })),
     }),
     {
       name: "pm:ai-settings",
-      version: 2,
+      version: 3,
       // v1 defaulted to Opus at low effort; move anyone still on those defaults to Haiku at high.
       migrate: (persisted, version) => {
         const s = (persisted ?? {}) as Partial<AISettings>;
+        let out = { ...s };
         if (version < 2) {
           const models = { ...DEFAULT_MODELS, ...s.models };
           if (models.anthropic === "claude-opus-5-5") models.anthropic = DEFAULT_MODELS.anthropic;
           if (models.openrouter === "anthropic/claude-opus-5.5") models.openrouter = DEFAULT_MODELS.openrouter;
-          return { ...s, models, effort: !s.effort || s.effort === "low" ? "high" : s.effort } as AISettings;
+          out = { ...out, models, effort: !s.effort || s.effort === "low" ? "high" : s.effort };
         }
-        return s as AISettings;
+        // v3: live voice (AssemblyAI) becomes the default; Groq stays available.
+        if (version < 3) out.voiceEngine = "assemblyai";
+        return out as AISettings;
       },
       partialize: (s) => ({
         provider: s.provider,
@@ -78,6 +85,7 @@ export const useAISettings = create<AISettings>()(
         effort: s.effort,
         voiceAutoSend: s.voiceAutoSend,
         voiceLanguage: s.voiceLanguage,
+        voiceEngine: s.voiceEngine,
       }),
     },
   ),
@@ -90,7 +98,13 @@ export function aiReadiness(s: Pick<AISettings, "provider" | "keySource" | "keys
   return null;
 }
 
-export function voiceReadiness(s: Pick<AISettings, "keySource" | "keys">): string | null {
+export function voiceReadiness(s: Pick<AISettings, "keySource" | "keys" | "voiceEngine">): string | null {
+  if (s.voiceEngine === "assemblyai") {
+    // A key on this device is used directly; otherwise the server's (proxy mode).
+    if (s.keys.assemblyai) return null;
+    if (s.keySource === "proxy" && proxyAvailable) return null;
+    return "Add your AssemblyAI API key in Settings → Voice to talk.";
+  }
   if (s.keySource === "proxy") return proxyAvailable ? null : "The server proxy needs Firebase to be configured.";
   if (!s.keys.groq) return "Add your Groq API key in Settings to use voice.";
   return null;

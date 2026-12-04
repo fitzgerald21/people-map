@@ -26,7 +26,7 @@ A personal "people map" — remember everyone in your life: names, kids, spouses
 - **Blended families**: half-siblings ("Your half-brother", worked out from the parents), stepparents and stepsiblings. An ex who had a child with someone in the family sits beside them in the tree with a dashed line, and their child hangs from between the two of them.
 - **Upcoming**: birthdays (with the age they're turning), anniversaries, and planned events, grouped by today / this week / this month / later, plus a nudge for close people with no birthday saved.
 - **AI assistant** (Anthropic, OpenRouter or DeepInfra): logs people/relationships/notes/groups from natural language, edits or removes notes, and answers questions ("What's Adam's son's name?"). Every AI change is listed and undoable.
-- **Voice**: tap the mic anywhere, talk, done. Recordings can run up to 20 minutes, so you can brain-dump everyone you know in one go and the assistant records them in batches. Transcribed by Whisper (`whisper-large-v3-turbo`) on Groq, primed with the names already in your map so they're spelled right.
+- **Voice**: tap the mic anywhere, talk, done. Recordings can run up to 20 minutes, so you can brain-dump everyone you know in one go and the assistant records them in batches. By default it uses **AssemblyAI live streaming** (`assemblyai-stt-3-7-realtime-agent`): the words appear in the box as you talk, and the grey part is what it's still working out. Or switch to **Whisper on Groq** (`whisper-large-v3-turbo`) in Settings → Voice, which transcribes when you stop. Both are primed with the names already in your map so they're spelled right.
 - **Instant search**: `⌘K` / `Ctrl+K` / `/` finds anyone by name, nickname, job, tag, fact, note, or by a related person's name ("Jack" also finds his mom).
 - **Fast and offline-first**: data is held in memory and written optimistically. Local mode uses `localStorage`; Firebase mode uses Firestore's persistent offline cache. Installable as a PWA.
 - **Firebase-ready**: Google or email sign-in, per-user Firestore data with security rules, and a Cloud Function that keeps your AI keys server-side.
@@ -42,7 +42,7 @@ npm run dev
 Open http://localhost:5173, then **Settings**:
 
 1. **AI assistant**: pick a provider and paste your API key (Anthropic, OpenRouter or DeepInfra). Default model is Claude Haiku 5.5 (`claude-haiku-5-5`) at "Thorough" (high) effort. It's fast and cheap, and you can switch to Sonnet, Opus or Fable in Settings.
-2. **Voice**: paste your Groq API key.
+2. **Voice**: paste your AssemblyAI API key (live words as you talk), or pick Groq and paste a Groq key.
 
 In local mode, keys are stored only in your browser and sent straight to the provider, and your data lives in `localStorage`. "Try sample data" on the People page loads a demo network.
 
@@ -80,6 +80,7 @@ Every push to `main` builds and deploys the app to GitHub Pages (`.github/workfl
    firebase functions:secrets:set OPENROUTER_API_KEY
    firebase functions:secrets:set DEEPINFRA_API_KEY
    firebase functions:secrets:set GROQ_API_KEY
+   firebase functions:secrets:set ASSEMBLYAI_API_KEY   # live voice (the server only hands out short-lived tokens)
    npm run deploy
    ```
 
@@ -150,4 +151,4 @@ firebase.json  hosting (SPA + /api/ai rewrite + caching headers), emulators
 
 ## Privacy
 
-Your people data lives in your browser (local mode) or your own Firebase project (sync mode). When you use the assistant, the message and the directory of your people are sent to the AI provider you chose. Voice recordings are sent to Groq for transcription and are not stored by the app.
+Your people data lives in your browser (local mode) or your own Firebase project (sync mode). When you use the assistant, the message and the directory of your people are sent to the AI provider you chose. Voice is streamed to AssemblyAI (or sent to Groq, if you chose it) for transcription and isn't stored by the app. Your AssemblyAI key stays on the device and is only used to get a short-lived token for each recording.
