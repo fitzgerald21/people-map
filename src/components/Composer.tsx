@@ -1,5 +1,5 @@
 import { ArrowUp, Loader2, Mic, Square, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useChat } from "../ai/chat";
 import { useAISettings, voiceReadiness } from "../ai/settings";
 import { transcribe } from "../ai/transcribe";
@@ -39,6 +39,15 @@ export function Composer({ autoFocus, compact, onSent }: { autoFocus?: boolean; 
       toast(msg, { tone: "error" });
     },
   });
+  // Grow the box to fit its text: while typing, and when it comes back with a draft in it
+  // (switching tabs), or after voice drops words in.
+  const recOn = rec.state !== "idle";
+  useLayoutEffect(() => {
+    const el = ta.current;
+    if (!el) return;
+    el.style.height = "";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [text, recOn, live.state]);
   const liveBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = liveBox.current;
@@ -53,7 +62,6 @@ export function Composer({ autoFocus, compact, onSent }: { autoFocus?: boolean; 
     if (!value.trim() || busy) return;
     void send(value, via);
     setText("");
-    if (ta.current) ta.current.style.height = "";
     onSent?.();
   };
 
@@ -191,11 +199,7 @@ export function Composer({ autoFocus, compact, onSent }: { autoFocus?: boolean; 
           autoFocus={autoFocus}
           value={processing ? "Transcribing…" : text}
           disabled={processing}
-          onChange={(e) => {
-            setText(e.target.value);
-            e.target.style.height = "";
-            e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
-          }}
+          onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
